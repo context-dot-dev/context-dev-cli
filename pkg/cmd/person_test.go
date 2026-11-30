@@ -110,6 +110,7 @@ func TestPeopleSearch(t *testing.T) {
 			"--mode", "fast",
 			"--tag", "production",
 			"--tag", "team-alpha",
+			"--type", "semantic",
 			"--zdr", "enabled",
 		)
 	})
@@ -131,6 +132,7 @@ func TestPeopleSearch(t *testing.T) {
 			"--mode", "fast",
 			"--tag", "production",
 			"--tag", "team-alpha",
+			"--type", "semantic",
 			"--zdr", "enabled",
 		)
 	})
@@ -149,6 +151,7 @@ func TestPeopleSearch(t *testing.T) {
 			"tags:\n" +
 			"  - production\n" +
 			"  - team-alpha\n" +
+			"type: semantic\n" +
 			"zdr: enabled\n")
 		mocktest.TestRunMockTestWithPipeAndFlags(
 			t, pipeData,

@@ -147,13 +147,12 @@ var peopleEnrich = requestflag.WithInnerFlags(cli.Command{
 
 var peopleSearch = requestflag.WithInnerFlags(cli.Command{
 	Name:    "search",
-	Usage:   "Find people from a plain-language description, such as\n`VPs of sales at solar companies in California`. Each result includes the\ncurrent role and employer, location, years of experience, skills, schools, and\npublic profile URLs. Pages with no matches are free.",
+	Usage:   "Find people from a plain-language description, such as\n`VPs of sales at solar companies in California` (`semantic`, the default), or\nfrom exact filters such as titles, location and years of experience\n(`explicit`). Each result includes the current role and employer, location,\nyears of experience, skills, schools, and public profile URLs. Pages with no\nmatches are free.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
 			Name:     "query",
 			Usage:    "Plain-language description of the people to find. Up to 500 characters in `fast` mode and 5000 in `ultra` mode.",
-			Required: true,
 			BodyPath: "query",
 		},
 		&requestflag.Flag[string]{
@@ -178,9 +177,77 @@ var peopleSearch = requestflag.WithInnerFlags(cli.Command{
 			BodyPath: "tags",
 		},
 		&requestflag.Flag[string]{
+			Name:     "type",
+			Usage:    "Search from a plain-language description.",
+			Default:  "semantic",
+			BodyPath: "type",
+		},
+		&requestflag.Flag[string]{
 			Name:     "zdr",
 			Usage:    "`enabled` turns on zero data retention. Returns 403 `ZDR_NOT_ENABLED` unless your organization has ZDR.",
 			BodyPath: "zdr",
+		},
+		&requestflag.Flag[[]string]{
+			Name:     "city",
+			Usage:    "Cities people live in.",
+			Default:  []string{},
+			BodyPath: "cities",
+		},
+		&requestflag.Flag[[]string]{
+			Name:     "company-domain",
+			Usage:    "Website domains of current employers to include, such as `stripe.com`.",
+			BodyPath: "company_domains",
+		},
+		&requestflag.Flag[[]string]{
+			Name:     "country",
+			Usage:    "Countries people live in, as ISO 3166-1 alpha-2 codes such as `US`.",
+			Default:  []string{},
+			BodyPath: "countries",
+		},
+		&requestflag.Flag[[]string]{
+			Name:     "excluded-company-domain",
+			Usage:    "Website domains of current employers to exclude.",
+			BodyPath: "excluded_company_domains",
+		},
+		&requestflag.Flag[[]string]{
+			Name:     "function",
+			Usage:    "Job functions of the current role.",
+			Default:  []string{},
+			BodyPath: "functions",
+		},
+		&requestflag.Flag[[]string]{
+			Name:     "region",
+			Usage:    "States or provinces people live in, by full name, such as `California`.",
+			Default:  []string{},
+			BodyPath: "regions",
+		},
+		&requestflag.Flag[[]string]{
+			Name:     "seniority",
+			Usage:    "Seniority levels of the current role.",
+			Default:  []string{},
+			BodyPath: "seniorities",
+		},
+		&requestflag.Flag[[]string]{
+			Name:     "skill",
+			Usage:    "Skills listed on the profile; any one matches.",
+			Default:  []string{},
+			BodyPath: "skills",
+		},
+		&requestflag.Flag[[]string]{
+			Name:     "title",
+			Usage:    "Current job titles; a title matches when it contains every word of any one entry (`vp sales` matches `VP of Sales, EMEA`).",
+			Default:  []string{},
+			BodyPath: "titles",
+		},
+		&requestflag.Flag[int64]{
+			Name:     "years-of-experience-max",
+			Usage:    "Maximum years of professional experience.",
+			BodyPath: "years_of_experience_max",
+		},
+		&requestflag.Flag[int64]{
+			Name:     "years-of-experience-min",
+			Usage:    "Minimum years of professional experience.",
+			BodyPath: "years_of_experience_min",
 		},
 	},
 	Action:          handlePeopleSearch,
