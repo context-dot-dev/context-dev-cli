@@ -339,6 +339,7 @@ func TestWebWebCrawlMd(t *testing.T) {
 			"web", "web-crawl-md",
 			"--url", "https://example.com",
 			"--country", "de",
+			"--custom-proxy", "{host: host, port: 1, password: x, username: x}",
 			"--exclude-selector", "[x]",
 			"--exclude-url-regex", "/tag/|/author/",
 			"--follow-subdomains=true",
@@ -376,6 +377,10 @@ func TestWebWebCrawlMd(t *testing.T) {
 			"web", "web-crawl-md",
 			"--url", "https://example.com",
 			"--country", "de",
+			"--custom-proxy.host", "host",
+			"--custom-proxy.port", "1",
+			"--custom-proxy.password", "x",
+			"--custom-proxy.username", "x",
 			"--exclude-selector", "[x]",
 			"--exclude-url-regex", "/tag/|/author/",
 			"--follow-subdomains=true",
@@ -411,6 +416,11 @@ func TestWebWebCrawlMd(t *testing.T) {
 		pipeData := []byte("" +
 			"url: https://example.com\n" +
 			"country: de\n" +
+			"customProxy:\n" +
+			"  host: host\n" +
+			"  port: 1\n" +
+			"  password: x\n" +
+			"  username: x\n" +
 			"excludeSelectors:\n" +
 			"  - x\n" +
 			"excludeUrlRegex: /tag/|/author/\n" +

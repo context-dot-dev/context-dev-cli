@@ -504,6 +504,11 @@ var webWebCrawlMd = requestflag.WithInnerFlags(cli.Command{
 			Usage:    "Country to fetch from, as an ISO 3166-1 alpha-2 code.",
 			BodyPath: "country",
 		},
+		&requestflag.Flag[map[string]any]{
+			Name:     "custom-proxy",
+			Usage:    "Your own HTTP proxy. Pages are fetched only through it and skip the cache. Cannot be combined with `country`.",
+			BodyPath: "customProxy",
+		},
 		&requestflag.Flag[any]{
 			Name:     "exclude-selector",
 			Usage:    "Remove elements matching these CSS selectors. Overrides `includeSelectors`.",
@@ -632,6 +637,28 @@ var webWebCrawlMd = requestflag.WithInnerFlags(cli.Command{
 	Action:          handleWebWebCrawlMd,
 	HideHelpCommand: true,
 }, map[string][]requestflag.HasOuterFlag{
+	"custom-proxy": {
+		&requestflag.InnerFlag[string]{
+			Name:       "custom-proxy.host",
+			Usage:      "Public hostname or IPv4 address of the proxy, without protocol or port.",
+			InnerField: "host",
+		},
+		&requestflag.InnerFlag[int64]{
+			Name:       "custom-proxy.port",
+			Usage:      "Port the proxy listens on, from 1 to 65535.",
+			InnerField: "port",
+		},
+		&requestflag.InnerFlag[string]{
+			Name:       "custom-proxy.password",
+			Usage:      "Password for proxy authentication, if it needs one.",
+			InnerField: "password",
+		},
+		&requestflag.InnerFlag[string]{
+			Name:       "custom-proxy.username",
+			Usage:      "Username for proxy authentication, if it needs one.",
+			InnerField: "username",
+		},
+	},
 	"pdf": {
 		&requestflag.InnerFlag[int64]{
 			Name:       "pdf.end",
