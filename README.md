@@ -58,9 +58,9 @@ For details about specific commands, use the `--help` flag.
 
 ### Environment variables
 
-| Environment variable  | Required |
-| --------------------- | -------- |
-| `CONTEXT_DEV_API_KEY` | yes      |
+| Environment variable  | Required | Default value |
+| --------------------- | -------- | ------------- |
+| `CONTEXT_DEV_API_KEY` | no       | `null`        |
 
 ### Global flags
 
