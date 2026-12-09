@@ -38,6 +38,12 @@ var parseHandle = requestflag.WithInnerFlags(cli.Command{
 			QueryPath: "extension",
 		},
 		&requestflag.Flag[bool]{
+			Name:      "force-ocr",
+			Usage:     "OCR every PDF page in the `pdf` page range, even pages with a readable text layer, and use the OCR text for each page it reads. Implies `ocr`. Adds 1 credit per page read.",
+			Default:   false,
+			QueryPath: "forceOcr",
+		},
+		&requestflag.Flag[bool]{
 			Name:      "include-images",
 			Usage:     "Include image references in the Markdown.",
 			Default:   false,
