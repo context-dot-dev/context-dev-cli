@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.30.0](https://github.com/context-dot-dev/context-dev-cli/compare/v1.29.0...v1.30.0) (2026-12-09)
+
+
+### Features
+
+* **parse:** describe pdf charts, diagrams and pictures with a vision model on request ([#3806](https://github.com/context-dot-dev/context-dev-cli/issues/3806)) ([521d319](https://github.com/context-dot-dev/context-dev-cli/commit/521d319ed00da091afe0b381208962ca3fb6a6e4))
+
 ## [1.29.0](https://github.com/context-dot-dev/context-dev-cli/compare/v1.28.1...v1.29.0) (2026-12-09)
 
 
