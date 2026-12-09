@@ -32,6 +32,12 @@ var parseHandle = requestflag.WithInnerFlags(cli.Command{
 			Usage:     "Client identifier for usage attribution.",
 			QueryPath: "client",
 		},
+		&requestflag.Flag[bool]{
+			Name:      "describe-figures",
+			Usage:     "Describe each chart, diagram, map or picture in a PDF in words, so figures are searchable. Each description follows the figure's caption as a `> **[Figure description]**` quote, and states only what the figure shows, never values read off it. Adds 1 credit per page with a described figure.",
+			Default:   false,
+			QueryPath: "describeFigures",
+		},
 		&requestflag.Flag[string]{
 			Name:      "extension",
 			Usage:     "File type hint, such as `pdf`, `docx`, `xlsx`, `pptx`, `html`, `json`, `csv`, `md`, `py`, `rtf`, `jpg`, `png`, `txt`, `warc`, or `warc.gz`. Use it when the `Content-Type` header is missing or generic.",
