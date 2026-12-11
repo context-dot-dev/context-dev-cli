@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.31.0](https://github.com/context-dot-dev/context-dev-cli/compare/v1.30.0...v1.31.0) (2026-12-11)
+
+
+### Features
+
+* **scrape:** return background network responses matching URL patterns ([#3859](https://github.com/context-dot-dev/context-dev-cli/issues/3859)) ([27eb503](https://github.com/context-dot-dev/context-dev-cli/commit/27eb503a4b8dbe5d77c737640d845f206182ec8b))
+
 ## [1.30.0](https://github.com/context-dot-dev/context-dev-cli/compare/v1.29.0...v1.30.0) (2026-12-09)
 
 
