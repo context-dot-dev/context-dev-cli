@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.32.0](https://github.com/context-dot-dev/context-dev-cli/compare/v1.31.0...v1.32.0) (2026-12-11)
+
+
+### Features
+
+* **scrape:** report whether a page changed since the last scrape ([#3867](https://github.com/context-dot-dev/context-dev-cli/issues/3867)) ([1e8ca67](https://github.com/context-dot-dev/context-dev-cli/commit/1e8ca67ff257166da9814538174851a4d6e37cb4))
+
 ## [1.31.0](https://github.com/context-dot-dev/context-dev-cli/compare/v1.30.0...v1.31.0) (2026-12-11)
 
 
