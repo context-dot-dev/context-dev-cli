@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.33.0](https://github.com/context-dot-dev/context-dev-cli/compare/v1.32.0...v1.33.0) (2026-12-12)
+
+
+### Features
+
+* **scrape:** choose which checks decide whether a page changed ([#3891](https://github.com/context-dot-dev/context-dev-cli/issues/3891)) ([672e41b](https://github.com/context-dot-dev/context-dev-cli/commit/672e41b0127649998617601b060cafd6a7fb4c59))
+
+
+### Bug Fixes
+
+* **web-extract:** fetch crawled pages with their trailing slash and default to return-partial ([#3901](https://github.com/context-dot-dev/context-dev-cli/issues/3901)) ([a822e5b](https://github.com/context-dot-dev/context-dev-cli/commit/a822e5b7b45729e0a394c124c349357882bec08c))
+
 ## [1.32.0](https://github.com/context-dot-dev/context-dev-cli/compare/v1.31.0...v1.32.0) (2026-12-11)
 
 
