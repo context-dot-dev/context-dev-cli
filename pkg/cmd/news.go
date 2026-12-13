@@ -32,7 +32,7 @@ var newsSearch = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "filter-by",
-			Usage:    "Filters for the results. Use at most one of `sourceDomain`, `sourceCountry`, `articleLanguage`, or `articleType`, optionally combined with `date`.",
+			Usage:    "Filters for the results. Use at most one of `sourceDomain`, `sourceCountry`, `articleLanguage`, or `articleType`, optionally combined with `date` (epoch milliseconds).",
 			BodyPath: "filterBy",
 		},
 		&requestflag.Flag[int64]{
