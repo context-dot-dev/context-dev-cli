@@ -360,7 +360,7 @@ var webSearch = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "highlights-options",
-			Usage:    "Return passages from each result page that are relevant to the query. Pages are read with the `markdownOptions` settings.",
+			Usage:    "Return passages from each result page relevant to the top-level `query`; this object only configures the output. Pages are read with the `markdownOptions` settings.",
 			BodyPath: "highlightsOptions",
 		},
 		&requestflag.Flag[[]string]{
