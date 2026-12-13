@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.33.1](https://github.com/context-dot-dev/context-dev-cli/compare/v1.33.0...v1.33.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **news:** reject probable epoch-second date filters ([#3912](https://github.com/context-dot-dev/context-dev-cli/issues/3912)) ([7546e17](https://github.com/context-dot-dev/context-dev-cli/commit/7546e171eb0135d0f69630dfe7057741053eb6fa))
+
+
+### Documentation
+
+* **web-search:** clarify highlights use the search query ([#3925](https://github.com/context-dot-dev/context-dev-cli/issues/3925)) ([2c395e7](https://github.com/context-dot-dev/context-dev-cli/commit/2c395e7f1502ccf3635089c105997bc4eed7fdd0))
+
 ## [1.33.0](https://github.com/context-dot-dev/context-dev-cli/compare/v1.32.0...v1.33.0) (2026-12-12)
 
 
