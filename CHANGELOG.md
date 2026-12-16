@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.34.0](https://github.com/context-dot-dev/context-dev-cli/compare/v1.33.1...v1.34.0) (2026-12-16)
+
+
+### Features
+
+* **brand:** add POST /brand returning a brand with its styleguide ([#4038](https://github.com/context-dot-dev/context-dev-cli/issues/4038)) ([5dd45cc](https://github.com/context-dot-dev/context-dev-cli/commit/5dd45cc347d4f57e972ec2c2b0d1515ab4f2dcf2))
+
 ## [1.33.1](https://github.com/context-dot-dev/context-dev-cli/compare/v1.33.0...v1.33.1) (2026-12-13)
 
 
