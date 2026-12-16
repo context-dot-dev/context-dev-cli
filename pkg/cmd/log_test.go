@@ -33,7 +33,7 @@ func TestLogsList(t *testing.T) {
 			"--key-id", "x",
 			"--limit", "1",
 			"--page", "1",
-			"--path", "/brand/retrieve",
+			"--path", "/brand",
 			"--search", "acme.com",
 			"--status-code", "500",
 			"--tags", "nightly-import,team-alpha",

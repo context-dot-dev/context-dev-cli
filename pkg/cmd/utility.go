@@ -16,7 +16,7 @@ import (
 
 var utilityPrefetch = requestflag.WithInnerFlags(cli.Command{
 	Name:    "prefetch",
-	Usage:   "Start fetching a domain's brand or styleguide data in the background so a later\nlookup returns faster. Accepts a domain or a work email.",
+	Usage:   "Start fetching a domain's brand data in the background so a later lookup returns\nfaster. Accepts a domain or a work email.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[map[string]any]{
@@ -27,7 +27,7 @@ var utilityPrefetch = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[string]{
 			Name:     "type",
-			Usage:    "Data to prefetch.",
+			Usage:    "Data to prefetch. `brand` prepares everything `POST /brand` returns; `styleguide` prepares only the styleguide.",
 			Required: true,
 			BodyPath: "type",
 		},

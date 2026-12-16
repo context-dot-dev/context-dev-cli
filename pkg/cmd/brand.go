@@ -140,7 +140,7 @@ var brandRetrieve = requestflag.WithInnerFlags(cli.Command{
 
 var brandSearch = cli.Command{
 	Name:    "search",
-	Usage:   "Autocomplete brand names and domains as a user types, with up to 10 brands\nranked by popularity and a ready-to-use logo URL for each. Filter by country and\nprimary language. Pass a returned `domain` to `POST /brand/retrieve` for the\nfull brand profile.",
+	Usage:   "Autocomplete brand names and domains as a user types, with up to 10 brands\nranked by popularity and a ready-to-use logo URL for each. Filter by country and\nprimary language. Pass a returned `domain` to `POST /brand` for the full brand\nprofile.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
