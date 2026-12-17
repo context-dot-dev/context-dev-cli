@@ -16,7 +16,7 @@ import (
 
 var batchRetrieve = cli.Command{
 	Name:    "retrieve",
-	Usage:   "Retrieve a batch's status, progress, and credit usage, plus links to download\nits results once it finishes. Result files are deleted 180 days after the batch\nfinishes.",
+	Usage:   "Track a batch as it runs: pages done, credits used, and download links when it\nfinishes. Results are kept for 180 days.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -32,7 +32,7 @@ var batchRetrieve = cli.Command{
 
 var batchList = cli.Command{
 	Name:    "list",
-	Usage:   "List your batches, newest first. Filter by status or tags, or search by batch\nID, crawl source, or tag.",
+	Usage:   "See every batch you've run, newest first. Filter by status or tag, or search by\nID, start URL, or domain.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -48,12 +48,12 @@ var batchList = cli.Command{
 		},
 		&requestflag.Flag[string]{
 			Name:      "q",
-			Usage:     "Search term matched against batch IDs, crawl sources (start URL or sitemap domain), and tags.",
+			Usage:     "Text to search for in batch IDs, start URLs, sitemap domains, and tags.",
 			QueryPath: "q",
 		},
 		&requestflag.Flag[string]{
 			Name:      "search-type",
-			Usage:     "How `q` matches: `prefix` matches the start of a term, for search-as-you-type, and `exact` matches whole terms. Defaults to `prefix`.",
+			Usage:     "How `q` matches. `prefix` (default) matches the start of a term, for search as you type. `exact` matches whole terms.",
 			QueryPath: "search_type",
 		},
 		&requestflag.Flag[string]{
@@ -63,7 +63,7 @@ var batchList = cli.Command{
 		},
 		&requestflag.Flag[any]{
 			Name:      "tags",
-			Usage:     "Comma-separated tags. Returns batches that have any of them. You can also repeat the `tags` parameter.",
+			Usage:     "Comma-separated tags. Returns batches that have any of them.",
 			QueryPath: "tags",
 		},
 	},
@@ -89,7 +89,7 @@ var batchDelete = cli.Command{
 
 var batchCancel = cli.Command{
 	Name:    "cancel",
-	Usage:   "Stop a batch from starting new pages. Pages already in progress finish, then the\nbatch becomes `cancelled` and unused credits are refunded.",
+	Usage:   "Stop a batch and get your unused credits back. Pages already in progress finish\nfirst.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -105,7 +105,7 @@ var batchCancel = cli.Command{
 
 var batchGetResults = cli.Command{
 	Name:    "get-results",
-	Usage:   "Page through a finished batch's results as JSON. Each record's `result` has the\nsame outputs and per-format errors as `POST /web/scrape`. Results are kept for\n180 days after the batch finishes.",
+	Usage:   "Read a finished batch's results as JSON, page by page, in the same shape as\n`POST /web/scrape`. Results are kept for 180 days.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -121,7 +121,7 @@ var batchGetResults = cli.Command{
 		},
 		&requestflag.Flag[int64]{
 			Name:      "limit",
-			Usage:     "Maximum number of results to return per page. A page can hold fewer to stay under about 8 MB, so page with `next_cursor` instead of counting records.",
+			Usage:     "Maximum number of results to return per page. Pages can hold fewer to stay under about 8 MB, so rely on `next_cursor`.",
 			Default:   25,
 			QueryPath: "limit",
 		},
@@ -132,7 +132,7 @@ var batchGetResults = cli.Command{
 
 var batchSubmit = requestflag.WithInnerFlags(cli.Command{
 	Name:    "submit",
-	Usage:   "Scrape up to 100,000 URLs, or crawl a site, asynchronously with every Scrape\nAnything format and option from `POST /web/scrape`. Poll `GET /batch/{batch_id}`\nor pass `webhook` to be notified when the batch finishes. URLs and credits are\nchecked after the batch is accepted, so a batch that fails those checks ends as\n`failed` with a `failure` code instead of returning an error.",
+	Usage:   "Scrape up to 100,000 URLs or crawl a whole site in one request, with every\nScrape Anything format. Get a webhook when it's done.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[map[string]any]{
@@ -143,7 +143,7 @@ var batchSubmit = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "policy",
-			Usage:    "Access policy IDs to apply to every page; each URL must pass all of them. Requires access policies enabled for your organization; otherwise returns `ACCESS_POLICIES_NOT_ENABLED`.",
+			Usage:    "IDs of access policies to apply to every page. A URL must pass all of them. Access policies must be enabled for your organization.",
 			BodyPath: "policies",
 		},
 		&requestflag.Flag[[]string]{
@@ -153,12 +153,12 @@ var batchSubmit = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "webhook",
-			Usage:    "Webhook to notify when the batch finishes. Omit `retry` for a single attempt, or pass `retry: {}` for the default retry schedule.",
+			Usage:    "Webhook to notify when the batch finishes. Pass `retry: {}` for automatic retries, or omit `retry` for a single attempt.",
 			BodyPath: "webhook",
 		},
 		&requestflag.Flag[string]{
 			Name:       "idempotency-key",
-			Usage:      "Unique key for this submission. Retrying with the same key and body returns the original batch instead of creating another; a different body returns `409`.",
+			Usage:      "Unique key for this submission. Retrying with the same key and body returns the original batch instead of a new one.",
 			HeaderPath: "Idempotency-Key",
 		},
 	},

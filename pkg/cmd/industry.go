@@ -16,35 +16,35 @@ import (
 
 var industryRetrieveNaics = requestflag.WithInnerFlags(cli.Command{
 	Name:    "retrieve-naics",
-	Usage:   "Classify a company into NAICS industry codes.",
+	Usage:   "Turn a company's domain or name into NAICS industry codes, with a confidence\nlevel for each.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
 			Name:      "input",
-			Usage:     "Brand domain or title to retrieve NAICS code for. If a valid domain is provided, it will be used for classification, otherwise, we will search for the brand using the provided title.",
+			Usage:     "Domain or name of the company to classify.",
 			Required:  true,
 			QueryPath: "input",
 		},
 		&requestflag.Flag[int64]{
 			Name:      "max-results",
-			Usage:     "Maximum number of NAICS codes to return. Must be between 1 and 10. Defaults to 5.",
+			Usage:     "Maximum number of codes to return, from 1 to 10. Defaults to 5.",
 			Default:   5,
 			QueryPath: "maxResults",
 		},
 		&requestflag.Flag[int64]{
 			Name:      "min-results",
-			Usage:     "Minimum number of NAICS codes to return. Must be at least 1. Defaults to 1.",
+			Usage:     "Minimum number of codes to return. Defaults to 1.",
 			Default:   1,
 			QueryPath: "minResults",
 		},
 		&requestflag.Flag[[]string]{
 			Name:      "tag",
-			Usage:     "Comma-separated labels for this request, such as `production,team-alpha`. Filter usage and request logs by them.",
+			Usage:     "Comma-separated labels, such as `production,team-alpha`. Filter usage and logs by them.",
 			QueryPath: "tags",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:      "timeout-opts",
-			Usage:     "Request deadline and what to return when it passes.",
+			Usage:     "How long to wait, and what to return when time runs out.",
 			QueryPath: "timeoutOpts",
 		},
 		&requestflag.Flag[string]{
@@ -60,12 +60,12 @@ var industryRetrieveNaics = requestflag.WithInnerFlags(cli.Command{
 	"timeout-opts": {
 		&requestflag.InnerFlag[int64]{
 			Name:       "timeout-opts.milliseconds",
-			Usage:      "Deadline in milliseconds.",
+			Usage:      "Time limit in milliseconds.",
 			InnerField: "milliseconds",
 		},
 		&requestflag.InnerFlag[string]{
 			Name:       "timeout-opts.behavior",
-			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns the results collected so far and marks the response as partial.",
+			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns whatever finished in time.",
 			InnerField: "behavior",
 		},
 	},
@@ -73,40 +73,40 @@ var industryRetrieveNaics = requestflag.WithInnerFlags(cli.Command{
 
 var industryRetrieveSic = requestflag.WithInnerFlags(cli.Command{
 	Name:    "retrieve-sic",
-	Usage:   "Classify a company into SIC industry codes.",
+	Usage:   "Turn a company's domain or name into SIC industry codes, with a confidence level\nfor each. Choose the original 1987 codes or the latest SEC list.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
 			Name:      "input",
-			Usage:     "Brand domain or title to retrieve SIC code for. If a valid domain is provided, it will be used for classification, otherwise, we will search for the brand using the provided title.",
+			Usage:     "Domain or name of the company to classify.",
 			Required:  true,
 			QueryPath: "input",
 		},
 		&requestflag.Flag[int64]{
 			Name:      "max-results",
-			Usage:     "Maximum number of SIC codes to return. Must be between 1 and 10. Defaults to 5.",
+			Usage:     "Maximum number of codes to return, from 1 to 10. Defaults to 5.",
 			Default:   5,
 			QueryPath: "maxResults",
 		},
 		&requestflag.Flag[int64]{
 			Name:      "min-results",
-			Usage:     "Minimum number of SIC codes to return. Must be at least 1. Defaults to 1.",
+			Usage:     "Minimum number of codes to return. Defaults to 1.",
 			Default:   1,
 			QueryPath: "minResults",
 		},
 		&requestflag.Flag[[]string]{
 			Name:      "tag",
-			Usage:     "Comma-separated labels for this request, such as `production,team-alpha`. Filter usage and request logs by them.",
+			Usage:     "Comma-separated labels, such as `production,team-alpha`. Filter usage and logs by them.",
 			QueryPath: "tags",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:      "timeout-opts",
-			Usage:     "Request deadline and what to return when it passes.",
+			Usage:     "How long to wait, and what to return when time runs out.",
 			QueryPath: "timeoutOpts",
 		},
 		&requestflag.Flag[string]{
 			Name:      "type",
-			Usage:     "SIC dataset: `original_sic` (1987) or `latest_sec` (current SEC list).",
+			Usage:     "SIC list to use: `original_sic` (1987) or `latest_sec` (the current SEC list).",
 			Default:   "original_sic",
 			QueryPath: "type",
 		},
@@ -123,12 +123,12 @@ var industryRetrieveSic = requestflag.WithInnerFlags(cli.Command{
 	"timeout-opts": {
 		&requestflag.InnerFlag[int64]{
 			Name:       "timeout-opts.milliseconds",
-			Usage:      "Deadline in milliseconds.",
+			Usage:      "Time limit in milliseconds.",
 			InnerField: "milliseconds",
 		},
 		&requestflag.InnerFlag[string]{
 			Name:       "timeout-opts.behavior",
-			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns the results collected so far and marks the response as partial.",
+			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns whatever finished in time.",
 			InnerField: "behavior",
 		},
 	},

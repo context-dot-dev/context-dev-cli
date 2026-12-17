@@ -16,7 +16,7 @@ import (
 
 var logsRetrieve = cli.Command{
 	Name:    "retrieve",
-	Usage:   "Retrieve a request's metadata, retained input, and response. A request that just\nfinished can return 404 `NOT_FOUND` for a few seconds, so retry shortly.",
+	Usage:   "Open any request to see what you sent, what came back, how long it took, and\nwhat it cost.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -32,7 +32,7 @@ var logsRetrieve = cli.Command{
 
 var logsList = cli.Command{
 	Name:    "list",
-	Usage:   "List your organization's API requests, newest first. Filter by time, endpoint,\nAPI key, status, error code, tags, or text. Includes batch settlements and\nmonitor runs.",
+	Usage:   "See your organization's API requests in one searchable feed, newest first.\nFilter by endpoint, key, status, error, tag, or text. Includes batches and\nmonitor runs.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -75,7 +75,7 @@ var logsList = cli.Command{
 		},
 		&requestflag.Flag[string]{
 			Name:      "search",
-			Usage:     "Case-insensitive text to find in the request query or body, such as a domain.",
+			Usage:     "Text to find in the request query or body, such as a domain. Not case-sensitive.",
 			QueryPath: "search",
 		},
 		&requestflag.Flag[int64]{
@@ -85,7 +85,7 @@ var logsList = cli.Command{
 		},
 		&requestflag.Flag[string]{
 			Name:      "tags",
-			Usage:     "Comma-separated tags. Returns log entries that have any of them. Up to 20 tags of 1 to 50 characters each.",
+			Usage:     "Comma-separated tags. Returns requests that have any of them. Up to 20.",
 			QueryPath: "tags",
 		},
 		&requestflag.Flag[any]{

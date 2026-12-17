@@ -16,43 +16,43 @@ import (
 
 var webAnswers = requestflag.WithInnerFlags(cli.Command{
 	Name:    "answers",
-	Usage:   "Research a task across the live web and Context.dev's company and people data,\nand get the answer in the JSON shape you provide, with the URLs it used. `fast`\n(10 credits) suits short lookups; `ultra` (100 credits, the default) reads more\nsources for deeper research.",
+	Usage:   "Ask anything and get a researched answer in the exact JSON shape you want, with\nsources. Draws on the live web, 1 billion people, and 100 million companies.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
 			Name:     "task",
-			Usage:    "What to research, in plain language, up to 2000 characters. Include domains or URLs to focus the research.",
+			Usage:    "What to research, in plain language, up to 2000 characters. Add domains or URLs to focus the research.",
 			Required: true,
 			BodyPath: "task",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "controls",
-			Usage:    "Limit which sites the research can search, read, and cite.",
+			Usage:    "Choose which sites the research can use.",
 			BodyPath: "controls",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "json-format",
-			Usage:    "Example of the answer object to return, not a JSON Schema. Up to 8 levels deep, 500 values, and 16,000 characters. Values that cannot be found come back as `null`. Defaults to `{ \"result\": \"\" }`.",
+			Usage:    "Example of the answer you want back, not a JSON Schema. Values that can't be found come back as `null`. Up to 8 levels deep, 500 values, and 16,000 characters. Defaults to `{ \"result\": \"\" }`.",
 			BodyPath: "json_format",
 		},
 		&requestflag.Flag[string]{
 			Name:     "mode",
-			Usage:    "`fast` prioritizes speed and adds extra verification for people and companies; `ultra` searches and reads more sources for deeper research. Defaults to `ultra`.",
+			Usage:    "`fast` (10 credits) answers quickly, in up to 30 seconds. `ultra` (100 credits, the default) reads more sources for deeper research, in up to 50 seconds.",
 			BodyPath: "mode",
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "policy",
-			Usage:    "Access policy IDs to apply; each URL must pass all of them. Requires access policies enabled for your organization; otherwise returns `ACCESS_POLICIES_NOT_ENABLED`.",
+			Usage:    "IDs of access policies to apply. A URL must pass all of them. Access policies must be enabled for your organization.",
 			BodyPath: "policies",
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "tag",
-			Usage:    "Labels for this request. Filter usage and request logs by them in the dashboard or with `GET /org/logs`.",
+			Usage:    "Labels for this request. Filter usage and logs by them in the dashboard or with `GET /org/logs`.",
 			BodyPath: "tags",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "timeout-opts",
-			Usage:    "Request deadline and what to return when it passes.",
+			Usage:    "How long to wait, and what to return when time runs out.",
 			BodyPath: "timeoutOpts",
 		},
 		&requestflag.Flag[string]{
@@ -67,24 +67,24 @@ var webAnswers = requestflag.WithInnerFlags(cli.Command{
 	"controls": {
 		&requestflag.InnerFlag[[]string]{
 			Name:       "controls.exclude-sources",
-			Usage:      "Never search, read, or cite these sites, sections, or pages. Same format as `sources`.",
+			Usage:      "Never use these sites, sections, or pages. Same format as `sources`.",
 			InnerField: "excludeSources",
 		},
 		&requestflag.InnerFlag[[]string]{
 			Name:       "controls.sources",
-			Usage:      "Only search, read, and cite these sites, sections, or pages. Each entry is a URL prefix: `example.com` covers the site and its subdomains, `example.com/docs` covers that section, and `example.com/docs/setup.html` is one page.",
+			Usage:      "Only use these sites, sections, or pages. `example.com` covers the whole site and its subdomains, `example.com/docs` one section, and `example.com/docs/setup.html` one page.",
 			InnerField: "sources",
 		},
 	},
 	"timeout-opts": {
 		&requestflag.InnerFlag[int64]{
 			Name:       "timeout-opts.milliseconds",
-			Usage:      "Deadline in milliseconds.",
+			Usage:      "Time limit in milliseconds.",
 			InnerField: "milliseconds",
 		},
 		&requestflag.InnerFlag[string]{
 			Name:       "timeout-opts.behavior",
-			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns the results collected so far and marks the response as partial.",
+			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns whatever finished in time.",
 			InnerField: "behavior",
 		},
 	},
@@ -92,7 +92,7 @@ var webAnswers = requestflag.WithInnerFlags(cli.Command{
 
 var webExtractCompetitors = requestflag.WithInnerFlags(cli.Command{
 	Name:    "extract-competitors",
-	Usage:   "Find a company's direct competitors from its website and web search results.\nEach competitor comes with a confidence level and the search results behind it.",
+	Usage:   "Find a company's direct competitors in one call, each with a confidence level\nand the search results behind it.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -109,12 +109,12 @@ var webExtractCompetitors = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[[]string]{
 			Name:      "tag",
-			Usage:     "Comma-separated labels for this request, such as `production,team-alpha`. Filter usage and request logs by them.",
+			Usage:     "Comma-separated labels, such as `production,team-alpha`. Filter usage and logs by them.",
 			QueryPath: "tags",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:      "timeout-opts",
-			Usage:     "Request deadline and what to return when it passes.",
+			Usage:     "How long to wait, and what to return when time runs out.",
 			QueryPath: "timeoutOpts",
 		},
 		&requestflag.Flag[string]{
@@ -130,12 +130,12 @@ var webExtractCompetitors = requestflag.WithInnerFlags(cli.Command{
 	"timeout-opts": {
 		&requestflag.InnerFlag[int64]{
 			Name:       "timeout-opts.milliseconds",
-			Usage:      "Deadline in milliseconds.",
+			Usage:      "Time limit in milliseconds.",
 			InnerField: "milliseconds",
 		},
 		&requestflag.InnerFlag[string]{
 			Name:       "timeout-opts.behavior",
-			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns the results collected so far and marks the response as partial.",
+			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns whatever finished in time.",
 			InnerField: "behavior",
 		},
 	},
@@ -143,7 +143,7 @@ var webExtractCompetitors = requestflag.WithInnerFlags(cli.Command{
 
 var webExtractStyleguide = requestflag.WithInnerFlags(cli.Command{
 	Name:    "extract-styleguide",
-	Usage:   "Extract a website's design system: colors, typography, spacing, shadows, button\nand card styles, and downloadable font files. Every component style includes\nready-to-use CSS.",
+	Usage:   "Turn any website into a design system: colors, typography, spacing, shadows,\nbuttons, cards, and font files, with ready-to-use CSS.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -163,28 +163,28 @@ var webExtractStyleguide = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[*int64]{
 			Name:      "max-age-ms",
-			Usage:     "Maximum age of a cached result, in milliseconds. `0` always fetches fresh. Defaults to 90 days (7776000000 ms). Values above 1 year (31536000000 ms) are capped at 1 year.",
+			Usage:     "Maximum age of a cached result, in milliseconds. `0` always fetches fresh. Defaults to 90 days, capped at 1 year.",
 			Default:   requestflag.Ptr[int64](7776000000),
 			QueryPath: "maxAgeMs",
 		},
 		&requestflag.Flag[[]string]{
 			Name:      "policy",
-			Usage:     "Comma-separated access policy IDs to apply; each URL must pass all of them. Requires access policies enabled for your organization; otherwise returns `ACCESS_POLICIES_NOT_ENABLED`.",
+			Usage:     "Comma-separated IDs of access policies to apply. A URL must pass all of them. Access policies must be enabled for your organization.",
 			QueryPath: "policies",
 		},
 		&requestflag.Flag[[]string]{
 			Name:      "tag",
-			Usage:     "Comma-separated labels for this request, such as `production,team-alpha`. Filter usage and request logs by them.",
+			Usage:     "Comma-separated labels, such as `production,team-alpha`. Filter usage and logs by them.",
 			QueryPath: "tags",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:      "timeout-opts",
-			Usage:     "Request deadline and what to return when it passes.",
+			Usage:     "How long to wait, and what to return when time runs out.",
 			QueryPath: "timeoutOpts",
 		},
 		&requestflag.Flag[string]{
 			Name:      "zdr",
-			Usage:     "`enabled` turns off request logs and traces and keeps request and response content out of usage logs. Brand data and hosted assets may still be stored. Returns 403 `ZDR_NOT_ENABLED` unless your organization has ZDR.",
+			Usage:     "`enabled` keeps this request out of logs and traces, and its content out of usage logs. Brand data and hosted assets may still be stored. Needs ZDR on your organization, or returns 403 `ZDR_NOT_ENABLED`.",
 			QueryPath: "zdr",
 		},
 	},
@@ -194,12 +194,12 @@ var webExtractStyleguide = requestflag.WithInnerFlags(cli.Command{
 	"timeout-opts": {
 		&requestflag.InnerFlag[int64]{
 			Name:       "timeout-opts.milliseconds",
-			Usage:      "Deadline in milliseconds.",
+			Usage:      "Time limit in milliseconds.",
 			InnerField: "milliseconds",
 		},
 		&requestflag.InnerFlag[string]{
 			Name:       "timeout-opts.behavior",
-			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns the results collected so far and marks the response as partial. `return-partial` requires at least 5000 ms. On `POST /web/scrape`, an output that is not ready in time fails with `REQUEST_TIMEOUT` inside a 200 response under either behavior; 408 means the whole request could not respond by the deadline.",
+			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns whatever finished in time. `return-partial` requires at least 5000 ms. On `POST /web/scrape`, a single late output fails with `REQUEST_TIMEOUT` inside a 200 response either way.",
 			InnerField: "behavior",
 		},
 	},
@@ -207,7 +207,7 @@ var webExtractStyleguide = requestflag.WithInnerFlags(cli.Command{
 
 var webScreenshot = requestflag.WithInnerFlags(cli.Command{
 	Name:    "screenshot",
-	Usage:   "Capture a screenshot of a website's home page, a page type such as pricing, or\nan exact URL. Returns the visible viewport, a scroll slice, or the full page.",
+	Usage:   "Screenshot any website: its home page, a page type such as pricing, or an exact\nURL. Capture the viewport, a slice, or the full page.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[bool]{
@@ -218,7 +218,7 @@ var webScreenshot = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[string]{
 			Name:      "color-scheme",
-			Usage:     "Emulate a light or dark color scheme.",
+			Usage:     "View the page in light or dark mode.",
 			QueryPath: "colorScheme",
 		},
 		&requestflag.Flag[string]{
@@ -254,7 +254,7 @@ var webScreenshot = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[*int64]{
 			Name:      "max-age-ms",
-			Usage:     "Maximum age of a cached result, in milliseconds. `0` always fetches fresh. Defaults to 1 day (86400000 ms). Maximum: 30 days (2592000000 ms).",
+			Usage:     "Maximum age of a cached result, in milliseconds. `0` always fetches fresh. Defaults to 1 day.",
 			Default:   requestflag.Ptr[int64](86400000),
 			QueryPath: "maxAgeMs",
 		},
@@ -270,12 +270,12 @@ var webScreenshot = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[[]string]{
 			Name:      "tag",
-			Usage:     "Comma-separated labels for this request, such as `production,team-alpha`. Filter usage and request logs by them.",
+			Usage:     "Comma-separated labels, such as `production,team-alpha`. Filter usage and logs by them.",
 			QueryPath: "tags",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:      "timeout-opts",
-			Usage:     "Request deadline and what to return when it passes.",
+			Usage:     "How long to wait, and what to return when time runs out.",
 			QueryPath: "timeoutOpts",
 		},
 		&requestflag.Flag[map[string]any]{
@@ -286,7 +286,7 @@ var webScreenshot = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[*int64]{
 			Name:      "wait-for-ms",
-			Usage:     "Time to wait after the page loads before capturing, in milliseconds. `0` waits 500 ms. `timeoutOpts.milliseconds` must be at least `waitForMs` plus 10000 ms, or the request fails with `TIMEOUT_TOO_SHORT_FOR_WAIT`.",
+			Usage:     "Time to wait after the page loads before capturing, in milliseconds. `0` waits 500 ms. `timeoutOpts.milliseconds` must be at least 10000 ms longer, or the request fails with `TIMEOUT_TOO_SHORT_FOR_WAIT`.",
 			Default:   requestflag.Ptr[int64](3000),
 			QueryPath: "waitForMs",
 		},
@@ -303,12 +303,12 @@ var webScreenshot = requestflag.WithInnerFlags(cli.Command{
 	"timeout-opts": {
 		&requestflag.InnerFlag[int64]{
 			Name:       "timeout-opts.milliseconds",
-			Usage:      "Deadline in milliseconds.",
+			Usage:      "Time limit in milliseconds.",
 			InnerField: "milliseconds",
 		},
 		&requestflag.InnerFlag[string]{
 			Name:       "timeout-opts.behavior",
-			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns the results collected so far and marks the response as partial. `return-partial` requires at least 5000 ms. On `POST /web/scrape`, an output that is not ready in time fails with `REQUEST_TIMEOUT` inside a 200 response under either behavior; 408 means the whole request could not respond by the deadline.",
+			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns whatever finished in time. `return-partial` requires at least 5000 ms. On `POST /web/scrape`, a single late output fails with `REQUEST_TIMEOUT` inside a 200 response either way.",
 			InnerField: "behavior",
 		},
 	},
@@ -328,7 +328,7 @@ var webScreenshot = requestflag.WithInnerFlags(cli.Command{
 
 var webSearch = requestflag.WithInnerFlags(cli.Command{
 	Name:    "search",
-	Usage:   "Search the web and get ranked results, with optional page Markdown or\nquery-relevant passages for each one. Supports search operators and filters for\ndomain, freshness, country, and language.",
+	Usage:   "Search the entire internet and get ranked results, with full-page Markdown or\njust the passages that match your query. Filter by domain, freshness, country,\nand language.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -360,7 +360,7 @@ var webSearch = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "highlights-options",
-			Usage:    "Return passages from each result page relevant to the top-level `query`; this object only configures the output. Pages are read with the `markdownOptions` settings.",
+			Usage:    "Return the passages of each result that match the top-level `query`. Pages are read with the `markdownOptions` settings.",
 			BodyPath: "highlightsOptions",
 		},
 		&requestflag.Flag[[]string]{
@@ -387,17 +387,17 @@ var webSearch = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "policy",
-			Usage:    "Access policy IDs to apply; each URL must pass all of them. Requires access policies enabled for your organization; otherwise returns `ACCESS_POLICIES_NOT_ENABLED`.",
+			Usage:    "IDs of access policies to apply. A URL must pass all of them. Access policies must be enabled for your organization.",
 			BodyPath: "policies",
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "tag",
-			Usage:    "Labels for this request. Filter usage and request logs by them in the dashboard or with `GET /org/logs`.",
+			Usage:    "Labels for this request. Filter usage and logs by them in the dashboard or with `GET /org/logs`.",
 			BodyPath: "tags",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "timeout-opts",
-			Usage:    "Request deadline and what to return when it passes.",
+			Usage:    "How long to wait, and what to return when time runs out.",
 			BodyPath: "timeoutOpts",
 		},
 		&requestflag.Flag[string]{
@@ -430,7 +430,7 @@ var webSearch = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.InnerFlag[any]{
 			Name:       "markdown-options.include-frames",
-			Usage:      "Which iframe contents to include in the Markdown. `auto` inlines only iframes that hold page content, such as same-site documents, framesets, job boards, forms, and embedded documents, and skips ads and widgets. `true` inlines every iframe; `false` inlines none.",
+			Usage:      "Which iframe contents to include in the Markdown. `auto` includes the ones that hold page content and skips ads and widgets. `true` includes every iframe; `false` includes none.",
 			InnerField: "includeFrames",
 		},
 		&requestflag.InnerFlag[bool]{
@@ -445,7 +445,7 @@ var webSearch = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.InnerFlag[*int64]{
 			Name:       "markdown-options.max-age-ms",
-			Usage:      "Maximum age of a cached result, in milliseconds. `0` always fetches fresh. Defaults to 180 days (15552000000 ms) with Markdown, or 365 days (31536000000 ms) with highlights only.",
+			Usage:      "Maximum age of a cached result, in milliseconds. `0` always fetches fresh. Defaults to 180 days with Markdown, or 365 days with highlights only.",
 			InnerField: "maxAgeMs",
 		},
 		&requestflag.InnerFlag[map[string]any]{
@@ -460,7 +460,7 @@ var webSearch = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.InnerFlag[map[string]any]{
 			Name:       "markdown-options.timeout-opts",
-			Usage:      "Request deadline and what to return when it passes.",
+			Usage:      "How long to wait, and what to return when time runs out.",
 			InnerField: "timeoutOpts",
 		},
 		&requestflag.InnerFlag[bool]{
@@ -477,12 +477,12 @@ var webSearch = requestflag.WithInnerFlags(cli.Command{
 	"timeout-opts": {
 		&requestflag.InnerFlag[int64]{
 			Name:       "timeout-opts.milliseconds",
-			Usage:      "Deadline in milliseconds.",
+			Usage:      "Time limit in milliseconds.",
 			InnerField: "milliseconds",
 		},
 		&requestflag.InnerFlag[string]{
 			Name:       "timeout-opts.behavior",
-			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns the results collected so far and marks the response as partial.",
+			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns whatever finished in time.",
 			InnerField: "behavior",
 		},
 	},
@@ -490,7 +490,7 @@ var webSearch = requestflag.WithInnerFlags(cli.Command{
 
 var webWebCrawlMd = requestflag.WithInnerFlags(cli.Command{
 	Name:    "web-crawl-md",
-	Usage:   "Crawl up to 500 pages from a start URL and get each page back as Markdown with\nmetadata. Control scope with depth limits, regex patterns, and subdomain rules.\nFor larger crawls, use a batch.",
+	Usage:   "Give it one URL and get up to 500 pages back as clean Markdown. Control the\ncrawl by depth, path, and subdomain. Need more? Batches crawl up to 100,000.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -506,7 +506,7 @@ var webWebCrawlMd = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "custom-proxy",
-			Usage:    "Your own HTTP proxy. Pages are fetched only through it and skip the cache. Cannot be combined with `country`.",
+			Usage:    "Your own HTTP proxy. Every page is fetched only through it, uncached. Can't be combined with `country`.",
 			BodyPath: "customProxy",
 		},
 		&requestflag.Flag[any]{
@@ -516,18 +516,18 @@ var webWebCrawlMd = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[string]{
 			Name:     "exclude-url-regex",
-			Usage:    "Never follow or scrape URLs matching this regex, even when they match `urlRegex`. The start URL is always scraped.",
+			Usage:    "Skip URLs matching this regex, even when they match `urlRegex`. The start URL is always scraped.",
 			BodyPath: "excludeUrlRegex",
 		},
 		&requestflag.Flag[bool]{
 			Name:     "follow-subdomains",
-			Usage:    "Follow links to subdomains of the start URL's domain, such as `docs.example.com` from `example.com`. `www` and the apex domain always count as the same site.",
+			Usage:    "Follow links to subdomains, such as `docs.example.com` from `example.com`.",
 			Default:  false,
 			BodyPath: "followSubdomains",
 		},
 		&requestflag.Flag[any]{
 			Name:     "include-frames",
-			Usage:    "Which iframe contents to include in each page's Markdown. `auto` inlines only iframes that hold page content, such as same-site documents, framesets, job boards, forms, and embedded documents, and skips ads and widgets. `true` inlines every iframe; `false` inlines none.",
+			Usage:    "Which iframes to include in each page's Markdown. `auto` includes the ones that hold page content and skips ads and widgets. `true` includes every iframe; `false` includes none.",
 			Default:  "auto",
 			BodyPath: "includeFrames",
 		},
@@ -550,7 +550,7 @@ var webWebCrawlMd = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[*int64]{
 			Name:     "max-age-ms",
-			Usage:    "Maximum age of a cached result, in milliseconds. `0` always fetches fresh. Defaults to 1 day (86400000 ms). Maximum: 30 days (2592000000 ms).",
+			Usage:    "Maximum age of a cached result, in milliseconds. `0` always fetches fresh. Defaults to 1 day.",
 			Default:  requestflag.Ptr[int64](86400000),
 			BodyPath: "maxAgeMs",
 		},
@@ -573,12 +573,12 @@ var webWebCrawlMd = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "policy",
-			Usage:    "Access policy IDs to apply; each URL must pass all of them. Requires access policies enabled for your organization; otherwise returns `ACCESS_POLICIES_NOT_ENABLED`.",
+			Usage:    "IDs of access policies to apply. A URL must pass all of them. Access policies must be enabled for your organization.",
 			BodyPath: "policies",
 		},
 		&requestflag.Flag[bool]{
 			Name:     "settle-animations",
-			Usage:    "Wait briefly for CSS animations and transitions to settle before reading each page.",
+			Usage:    "Let CSS animations and transitions settle before reading each page.",
 			Default:  false,
 			BodyPath: "settleAnimations",
 		},
@@ -590,29 +590,29 @@ var webWebCrawlMd = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "source-preference",
-			Usage:    "Markdown sources in order of preference: `html-conversion` converts the page HTML, `markdown-direct` uses Markdown the site publishes.",
+			Usage:    "Where to get the Markdown, in order of preference. `html-conversion` converts the page; `markdown-direct` uses Markdown the site publishes.",
 			Default:  []string{"html-conversion", "markdown-direct"},
 			BodyPath: "sourcePreference",
 		},
 		&requestflag.Flag[int64]{
 			Name:     "stop-after-ms",
-			Usage:    "Soft time budget for the crawl, in milliseconds. When it runs out, the crawl returns the pages collected so far. Larger values are capped at 110 seconds.",
+			Usage:    "Time budget for the crawl, in milliseconds. When it runs out, you get the pages collected so far.",
 			Default:  80000,
 			BodyPath: "stopAfterMs",
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "tag",
-			Usage:    "Labels for this request. Filter usage and request logs by them in the dashboard or with `GET /org/logs`.",
+			Usage:    "Labels for this request. Filter usage and logs by them in the dashboard or with `GET /org/logs`.",
 			BodyPath: "tags",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "timeout-opts",
-			Usage:    "Request deadline and what to return when it passes.",
+			Usage:    "How long to wait, and what to return when time runs out.",
 			BodyPath: "timeoutOpts",
 		},
 		&requestflag.Flag[string]{
 			Name:     "url-regex",
-			Usage:    "Only follow and scrape URLs matching this regex. A prefix pattern of the form `^<start URL>` also follows a redirect of the start page.",
+			Usage:    "Only crawl URLs matching this regex.",
 			BodyPath: "urlRegex",
 		},
 		&requestflag.Flag[bool]{
@@ -623,7 +623,7 @@ var webWebCrawlMd = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[*int64]{
 			Name:     "wait-for-ms",
-			Usage:    "Time to wait after each page loads before reading it, in milliseconds. `0` waits 500 ms. `timeoutOpts.milliseconds` must be at least `waitForMs` plus 10000 ms, or the request fails with `TIMEOUT_TOO_SHORT_FOR_WAIT`.",
+			Usage:    "Time to wait after each page loads, in milliseconds. `timeoutOpts.milliseconds` must be at least 10000 ms longer, or the request fails with `TIMEOUT_TOO_SHORT_FOR_WAIT`.",
 			Default:  requestflag.Ptr[int64](3500),
 			BodyPath: "waitForMs",
 		},
@@ -662,7 +662,7 @@ var webWebCrawlMd = requestflag.WithInnerFlags(cli.Command{
 	"pdf": {
 		&requestflag.InnerFlag[int64]{
 			Name:       "pdf.end",
-			Usage:      "Last page to parse. Defaults to the last page. Must be at least `start`.",
+			Usage:      "Last page to parse. Defaults to the end of the document.",
 			InnerField: "end",
 		},
 		&requestflag.InnerFlag[bool]{
@@ -672,7 +672,7 @@ var webWebCrawlMd = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.InnerFlag[bool]{
 			Name:       "pdf.should-parse",
-			Usage:      "Parse PDF pages. When `false`, PDFs are left out of the results and not counted as failures.",
+			Usage:      "Parse PDFs. When `false`, PDFs are left out of the results and don't count as failures.",
 			InnerField: "shouldParse",
 		},
 		&requestflag.InnerFlag[int64]{
@@ -684,12 +684,12 @@ var webWebCrawlMd = requestflag.WithInnerFlags(cli.Command{
 	"timeout-opts": {
 		&requestflag.InnerFlag[int64]{
 			Name:       "timeout-opts.milliseconds",
-			Usage:      "Deadline in milliseconds.",
+			Usage:      "Time limit in milliseconds.",
 			InnerField: "milliseconds",
 		},
 		&requestflag.InnerFlag[string]{
 			Name:       "timeout-opts.behavior",
-			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns the results collected so far and marks the response as partial.",
+			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns whatever finished in time.",
 			InnerField: "behavior",
 		},
 	},

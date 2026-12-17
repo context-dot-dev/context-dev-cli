@@ -16,7 +16,7 @@ import (
 
 var utilityPrefetch = requestflag.WithInnerFlags(cli.Command{
 	Name:    "prefetch",
-	Usage:   "Start fetching a domain's brand data in the background so a later lookup returns\nfaster. Accepts a domain or a work email.",
+	Usage:   "Warm up a brand before you need it. Send a domain or work email, and the next\nlookup returns faster.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[map[string]any]{
@@ -27,23 +27,23 @@ var utilityPrefetch = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[string]{
 			Name:     "type",
-			Usage:    "Data to prefetch. `brand` prepares everything `POST /brand` returns; `styleguide` prepares only the styleguide.",
+			Usage:    "What to prefetch. `brand` covers everything `POST /brand` returns; `styleguide` covers only the styleguide.",
 			Required: true,
 			BodyPath: "type",
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "policy",
-			Usage:    "Access policy IDs to apply; each URL must pass all of them. Requires access policies enabled for your organization; otherwise returns `ACCESS_POLICIES_NOT_ENABLED`.",
+			Usage:    "IDs of access policies to apply. A URL must pass all of them. Access policies must be enabled for your organization.",
 			BodyPath: "policies",
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "tag",
-			Usage:    "Labels for this request. Filter usage and request logs by them in the dashboard or with `GET /org/logs`.",
+			Usage:    "Labels for this request. Filter usage and logs by them in the dashboard or with `GET /org/logs`.",
 			BodyPath: "tags",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "timeout-opts",
-			Usage:    "Request deadline. The request fails with 408 when it passes.",
+			Usage:    "Time limit for the request. It fails with 408 when time runs out.",
 			BodyPath: "timeoutOpts",
 		},
 	},
@@ -53,7 +53,7 @@ var utilityPrefetch = requestflag.WithInnerFlags(cli.Command{
 	"timeout-opts": {
 		&requestflag.InnerFlag[int64]{
 			Name:       "timeout-opts.milliseconds",
-			Usage:      "Deadline in milliseconds.",
+			Usage:      "Time limit in milliseconds.",
 			InnerField: "milliseconds",
 		},
 		&requestflag.InnerFlag[string]{

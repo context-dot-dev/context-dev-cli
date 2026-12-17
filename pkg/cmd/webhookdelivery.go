@@ -16,7 +16,7 @@ import (
 
 var webhooksDeliveriesRetrieve = cli.Command{
 	Name:    "retrieve",
-	Usage:   "Retrieve a webhook delivery's status, retry settings, and most recent attempt.",
+	Usage:   "Find out whether a webhook arrived, what happened on the last attempt, and when\nthe next retry is due.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -27,7 +27,7 @@ var webhooksDeliveriesRetrieve = cli.Command{
 		},
 		&requestflag.Flag[[]string]{
 			Name:      "tag",
-			Usage:     "Comma-separated labels for this request, such as `production,team-alpha`. Filter usage and request logs by them.",
+			Usage:     "Comma-separated labels, such as `production,team-alpha`. Filter usage and logs by them.",
 			QueryPath: "tags",
 		},
 	},
@@ -37,7 +37,7 @@ var webhooksDeliveriesRetrieve = cli.Command{
 
 var webhooksDeliveriesList = cli.Command{
 	Name:    "list",
-	Usage:   "List webhook deliveries for your batches or monitors from the last 30 days,\nnewest first. Filter by source, status, or creation time.",
+	Usage:   "See every webhook sent for your batches or monitors in the last 30 days, newest\nfirst. Filter by source, status, or time.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -74,7 +74,7 @@ var webhooksDeliveriesList = cli.Command{
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "tag",
-			Usage:    "Labels for this request. Filter usage and request logs by them in the dashboard or with `GET /org/logs`.",
+			Usage:    "Labels for this request. Filter usage and logs by them in the dashboard or with `GET /org/logs`.",
 			BodyPath: "tags",
 		},
 		&requestflag.Flag[string]{
@@ -94,7 +94,7 @@ var webhooksDeliveriesList = cli.Command{
 
 var webhooksDeliveriesListAttempts = cli.Command{
 	Name:    "list-attempts",
-	Usage:   "List a webhook delivery's attempts, newest first.",
+	Usage:   "See every attempt to deliver a webhook, newest first, with the status code or\nerror from your endpoint.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -116,7 +116,7 @@ var webhooksDeliveriesListAttempts = cli.Command{
 		},
 		&requestflag.Flag[[]string]{
 			Name:      "tag",
-			Usage:     "Comma-separated labels for this request, such as `production,team-alpha`. Filter usage and request logs by them.",
+			Usage:     "Comma-separated labels, such as `production,team-alpha`. Filter usage and logs by them.",
 			QueryPath: "tags",
 		},
 	},
@@ -126,7 +126,7 @@ var webhooksDeliveriesListAttempts = cli.Command{
 
 var webhooksDeliveriesRetry = cli.Command{
 	Name:    "retry",
-	Usage:   "Resend a delivery's original payload to the source's current webhook URL, signed\nwith its current secret. Available for 7 days after the event.",
+	Usage:   "Missed a webhook? Resend the original payload to your current URL, signed with\nyour current secret. Available for 7 days after the event.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -143,12 +143,12 @@ var webhooksDeliveriesRetry = cli.Command{
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "tag",
-			Usage:    "Labels for this request. Filter usage and request logs by them in the dashboard or with `GET /org/logs`.",
+			Usage:    "Labels for this request. Filter usage and logs by them in the dashboard or with `GET /org/logs`.",
 			BodyPath: "tags",
 		},
 		&requestflag.Flag[string]{
 			Name:       "idempotency-key",
-			Usage:      "Unique key for this retry. Repeating the request with the same key does not send the payload again.",
+			Usage:      "Unique key for this retry. Sending the same key again never resends the payload.",
 			HeaderPath: "Idempotency-Key",
 		},
 	},

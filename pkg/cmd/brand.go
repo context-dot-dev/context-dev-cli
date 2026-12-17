@@ -16,7 +16,7 @@ import (
 
 var brandRetrieve = requestflag.WithInnerFlags(cli.Command{
 	Name:    "retrieve",
-	Usage:   "Look up a brand by domain, company name, work email, stock ticker, page URL, or\ncard transaction descriptor. Returns logos, colors, backdrops, description,\nindustries, address, stock listing, and social links. A `by_direct_url` lookup\nreads only that page.",
+	Usage:   "Turn a domain, name, email, ticker, URL, or card transaction into a brand:\nlogos, colors, backdrops, social links, and company details.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -37,32 +37,32 @@ var brandRetrieve = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[int64]{
 			Name:     "max-age-ms",
-			Usage:    "Maximum age of cached brand data, in milliseconds. `0` always fetches fresh. Defaults to 90 days (7776000000 ms). Values above 1 year (31536000000 ms) are capped at 1 year.",
+			Usage:    "Maximum age of cached brand data, in milliseconds. `0` always fetches fresh. Defaults to 90 days, capped at 1 year.",
 			BodyPath: "maxAgeMs",
 		},
 		&requestflag.Flag[bool]{
 			Name:     "max-speed",
-			Usage:    "Skip slower enrichment steps for a faster, less detailed response.",
+			Usage:    "Skip slower enrichment for a faster, less detailed response.",
 			BodyPath: "maxSpeed",
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "policy",
-			Usage:    "Access policy IDs to apply; each URL must pass all of them. Requires access policies enabled for your organization; otherwise returns `ACCESS_POLICIES_NOT_ENABLED`.",
+			Usage:    "IDs of access policies to apply. A URL must pass all of them. Access policies must be enabled for your organization.",
 			BodyPath: "policies",
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "tag",
-			Usage:    "Labels for this request. Filter usage and request logs by them in the dashboard or with `GET /org/logs`.",
+			Usage:    "Labels for this request. Filter usage and logs by them in the dashboard or with `GET /org/logs`.",
 			BodyPath: "tags",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "timeout-opts",
-			Usage:    "Request deadline and what to return when it passes.",
+			Usage:    "How long to wait, and what to return when time runs out.",
 			BodyPath: "timeoutOpts",
 		},
 		&requestflag.Flag[string]{
 			Name:     "zdr",
-			Usage:    "`enabled` turns off request logs and traces and keeps request and response content out of usage logs. Brand data and hosted assets may still be stored. Returns 403 `ZDR_NOT_ENABLED` unless your organization has ZDR.",
+			Usage:    "`enabled` keeps this request out of logs and traces, and its content out of usage logs. Brand data and hosted assets may still be stored. Needs ZDR on your organization, or returns 403 `ZDR_NOT_ENABLED`.",
 			BodyPath: "zdr",
 		},
 		&requestflag.Flag[string]{
@@ -92,7 +92,7 @@ var brandRetrieve = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[string]{
 			Name:     "direct-url",
-			Usage:    "Full `http` or `https` URL of the page to read, such as `https://stripe.com/enterprise`. Only this page is fetched.",
+			Usage:    "Full `http` or `https` URL of the page to read, such as `https://stripe.com/enterprise`.",
 			BodyPath: "direct_url",
 		},
 		&requestflag.Flag[string]{
@@ -107,7 +107,7 @@ var brandRetrieve = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[bool]{
 			Name:     "high-confidence-only",
-			Usage:    "Run extra verification so the returned brand matches the transaction with high confidence.",
+			Usage:    "Run extra checks so you only get a brand that matches with high confidence.",
 			BodyPath: "high_confidence_only",
 		},
 		&requestflag.Flag[any]{
@@ -127,12 +127,12 @@ var brandRetrieve = requestflag.WithInnerFlags(cli.Command{
 	"timeout-opts": {
 		&requestflag.InnerFlag[int64]{
 			Name:       "timeout-opts.milliseconds",
-			Usage:      "Deadline in milliseconds.",
+			Usage:      "Time limit in milliseconds.",
 			InnerField: "milliseconds",
 		},
 		&requestflag.InnerFlag[string]{
 			Name:       "timeout-opts.behavior",
-			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns the results collected so far and marks the response as partial.",
+			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns whatever finished in time.",
 			InnerField: "behavior",
 		},
 	},
@@ -140,18 +140,18 @@ var brandRetrieve = requestflag.WithInnerFlags(cli.Command{
 
 var brandSearch = cli.Command{
 	Name:    "search",
-	Usage:   "Autocomplete brand names and domains as a user types, with up to 10 brands\nranked by popularity and a ready-to-use logo URL for each. Filter by country and\nprimary language. Pass a returned `domain` to `POST /brand` for the full brand\nprofile.",
+	Usage:   "Add brand autocomplete to any search box. Get up to 10 brands as your user\ntypes, ranked by popularity, each with a ready-to-use logo.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
 			Name:      "query",
-			Usage:     "Search term, matched against the fields in `queryBy`, such as `nike`, `nike.com`, or `nik`.",
+			Usage:     "Text the user has typed so far, such as `stri`, `stripe`, or `stripe.com`.",
 			Required:  true,
 			QueryPath: "query",
 		},
 		&requestflag.Flag[bool]{
 			Name:      "autocomplete",
-			Usage:     "Match the search term as a prefix, so `nik` matches Nike while the user is still typing. Set to `false` to match whole words only.",
+			Usage:     "Match as the user types, so `stri` finds Stripe. Set to `false` to match whole words only.",
 			Default:   true,
 			QueryPath: "autocomplete",
 		},
@@ -167,18 +167,18 @@ var brandSearch = cli.Command{
 		},
 		&requestflag.Flag[[]string]{
 			Name:      "query-by",
-			Usage:     "Fields to match the search term against: `name`, `domain`, or both. Send a comma-separated list or repeat the parameter.",
+			Usage:     "Fields to search: `name`, `domain`, or both, as a comma-separated list.",
 			Default:   []string{"name", "domain"},
 			QueryPath: "queryBy",
 		},
 		&requestflag.Flag[[]string]{
 			Name:      "tag",
-			Usage:     "Comma-separated labels for this request, such as `production,team-alpha`. Filter usage and request logs by them.",
+			Usage:     "Comma-separated labels, such as `production,team-alpha`. Filter usage and logs by them.",
 			QueryPath: "tags",
 		},
 		&requestflag.Flag[int64]{
 			Name:      "typo-tolerance",
-			Usage:     "Maximum number of typos to tolerate when matching. `0` requires exact spelling.",
+			Usage:     "How many typos to allow. `0` requires exact spelling.",
 			Default:   0,
 			QueryPath: "typoTolerance",
 		},

@@ -16,12 +16,12 @@ import (
 
 var newsSearch = requestflag.WithInnerFlags(cli.Command{
 	Name:    "search",
-	Usage:   "Find news about a company by name, domain, ticker, or ISIN, or search all news\nwith a natural-language query. Each article includes its publisher, type of\ncoverage, and, for company searches, whether the company is the main subject.\nNarrow results by publisher, country, language, article type, or publish date.",
+	Usage:   "Search live and historical news from publishers worldwide. Track a company by\nname, domain, ticker, or ISIN, or ask for any topic in plain language.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[map[string]any]{
 			Name:     "search-by",
-			Usage:    "What to search for: news about a specific company, or a natural-language query across all news.",
+			Usage:    "Search for news about one company, or search all news in plain language.",
 			Required: true,
 			BodyPath: "searchBy",
 		},
@@ -32,7 +32,7 @@ var newsSearch = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "filter-by",
-			Usage:    "Filters for the results. Use at most one of `sourceDomain`, `sourceCountry`, `articleLanguage`, or `articleType`, optionally combined with `date` (epoch milliseconds).",
+			Usage:    "Narrow results by one of `sourceDomain`, `sourceCountry`, `articleLanguage`, or `articleType`, plus an optional `date`.",
 			BodyPath: "filterBy",
 		},
 		&requestflag.Flag[int64]{
@@ -43,17 +43,17 @@ var newsSearch = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "policy",
-			Usage:    "Access policy IDs to apply; each URL must pass all of them. Requires access policies enabled for your organization; otherwise returns `ACCESS_POLICIES_NOT_ENABLED`.",
+			Usage:    "IDs of access policies to apply. A URL must pass all of them. Access policies must be enabled for your organization.",
 			BodyPath: "policies",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "sort-by",
-			Usage:    "How to order results. Company searches default to `newest`; natural-language searches always use `relevance`.",
+			Usage:    "How to order results. Company searches default to `newest`; plain-language searches always use `relevance`.",
 			BodyPath: "sortBy",
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "tag",
-			Usage:    "Labels for this request. Filter usage and request logs by them in the dashboard or with `GET /org/logs`.",
+			Usage:    "Labels for this request. Filter usage and logs by them in the dashboard or with `GET /org/logs`.",
 			BodyPath: "tags",
 		},
 	},

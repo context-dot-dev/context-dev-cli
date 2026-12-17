@@ -18,7 +18,7 @@ import (
 
 var parseHandle = requestflag.WithInnerFlags(cli.Command{
 	Name:    "handle",
-	Usage:   "Convert a file to Markdown. Handles PDF, Word, Excel, PowerPoint, HTML, XML,\nCSV, JSON, YAML, source code, subtitles, images, and WARC archives. Send the raw\nbytes as the request body; set `ocr=true` to read scanned pages and images.",
+	Usage:   "Turn PDFs, Word, Excel, PowerPoint, images, and 40+ other file types into clean\nMarkdown. Set `ocr=true` to read scanned pages and images.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
@@ -34,18 +34,18 @@ var parseHandle = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[bool]{
 			Name:      "describe-figures",
-			Usage:     "Describe each chart, diagram, map or picture in a PDF in words, so figures are searchable. Each description follows the figure's caption as a `> **[Figure description]**` quote, and states only what the figure shows, never values read off it. Adds 1 credit per page with a described figure.",
+			Usage:     "Describe charts, diagrams, maps, and pictures in a PDF in words, so figures are searchable. Added after each caption as a `> **[Figure description]**` quote, without exact values. Adds 1 credit per page with a described figure.",
 			Default:   false,
 			QueryPath: "describeFigures",
 		},
 		&requestflag.Flag[string]{
 			Name:      "extension",
-			Usage:     "File type hint, such as `pdf`, `docx`, `xlsx`, `pptx`, `html`, `json`, `csv`, `md`, `py`, `rtf`, `jpg`, `png`, `txt`, `warc`, or `warc.gz`. Use it when the `Content-Type` header is missing or generic.",
+			Usage:     "File type, such as `pdf`, `docx`, `xlsx`, `pptx`, `html`, `csv`, `png`, or `warc.gz`. Send it when `Content-Type` is missing or generic.",
 			QueryPath: "extension",
 		},
 		&requestflag.Flag[bool]{
 			Name:      "force-ocr",
-			Usage:     "OCR every PDF page in the `pdf` page range, even pages with a readable text layer, and use the OCR text for each page it reads. Implies `ocr`. Adds 1 credit per page read.",
+			Usage:     "Read every PDF page with OCR, even pages that already have text. Turns on `ocr`. Adds 1 credit per page read.",
 			Default:   false,
 			QueryPath: "forceOcr",
 		},
@@ -63,13 +63,13 @@ var parseHandle = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[bool]{
 			Name:      "include-numbered-pages",
-			Usage:     "Start each PDF page in the Markdown with a `<!-- page N -->` line, where `N` is the original 1-based page number.",
+			Usage:     "Start each PDF page with a `<!-- page N -->` marker, where `N` is the original page number.",
 			Default:   false,
 			QueryPath: "includeNumberedPages",
 		},
 		&requestflag.Flag[bool]{
 			Name:      "ocr",
-			Usage:     "Read text from images and scanned PDF pages with OCR, within the `pdf` page range. Adds 1 credit per page read.",
+			Usage:     "Read text in images and scanned PDF pages. Adds 1 credit per page read.",
 			Default:   false,
 			QueryPath: "ocr",
 		},
@@ -86,12 +86,12 @@ var parseHandle = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[[]string]{
 			Name:      "tag",
-			Usage:     "Comma-separated labels for this request, such as `production,team-alpha`. Filter usage and request logs by them.",
+			Usage:     "Comma-separated labels, such as `production,team-alpha`. Filter usage and logs by them.",
 			QueryPath: "tags",
 		},
 		&requestflag.Flag[bool]{
 			Name:      "use-main-content-only",
-			Usage:     "Keep only the main content, without navigation, headers, footers, or sidebars. Applies to HTML-like inputs.",
+			Usage:     "Keep only the main content, without navigation, headers, footers, or sidebars. Works on HTML-like files.",
 			Default:   false,
 			QueryPath: "useMainContentOnly",
 		},
@@ -108,7 +108,7 @@ var parseHandle = requestflag.WithInnerFlags(cli.Command{
 	"pdf": {
 		&requestflag.InnerFlag[int64]{
 			Name:       "pdf.end",
-			Usage:      "Last page to parse. Defaults to the last page. Must be at least `start`.",
+			Usage:      "Last page to parse. Defaults to the end of the document.",
 			InnerField: "end",
 		},
 		&requestflag.InnerFlag[int64]{

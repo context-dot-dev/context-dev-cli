@@ -16,7 +16,7 @@ import (
 
 var peopleEnrich = requestflag.WithInnerFlags(cli.Command{
 	Name:    "enrich",
-	Usage:   "Match a person from a work email, a profile URL, or a name with company,\neducation, or location context, and get their profile with an identity-match\nscore from 0 to 100. The best candidate is returned even when the match is weak,\nso set a score threshold for your workflow. `not_found` results are free.",
+	Usage:   "Turn a work email, profile URL, or name into a full professional profile, with\nwork history, education, and a match score from 0 to 100.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[map[string]any]{
@@ -41,22 +41,22 @@ var peopleEnrich = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "name",
-			Usage:    "Name of the person. Without an email or profile URL, send both `first` and `last` plus `company`, `education`, or `location`.",
+			Usage:    "Name of the person. Without an email or profile URL, send `first`, `last`, and `company`, `education`, or `location`.",
 			BodyPath: "name",
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "social-url",
-			Usage:    "Public profile URLs for the person. A person-profile URL is enough to identify them without a name.",
+			Usage:    "Public profile URLs for the person. One is enough to identify them.",
 			BodyPath: "social_urls",
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "tag",
-			Usage:    "Labels for this request. Filter usage and request logs by them in the dashboard or with `GET /org/logs`.",
+			Usage:    "Labels for this request. Filter usage and logs by them in the dashboard or with `GET /org/logs`.",
 			BodyPath: "tags",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "timeout-opts",
-			Usage:    "Request deadline and what to return when it passes.",
+			Usage:    "How long to wait, and what to return when time runs out.",
 			BodyPath: "timeoutOpts",
 		},
 		&requestflag.Flag[string]{
@@ -134,12 +134,12 @@ var peopleEnrich = requestflag.WithInnerFlags(cli.Command{
 	"timeout-opts": {
 		&requestflag.InnerFlag[int64]{
 			Name:       "timeout-opts.milliseconds",
-			Usage:      "Deadline in milliseconds.",
+			Usage:      "Time limit in milliseconds.",
 			InnerField: "milliseconds",
 		},
 		&requestflag.InnerFlag[string]{
 			Name:       "timeout-opts.behavior",
-			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns the results collected so far and marks the response as partial.",
+			Usage:      "`fail` returns 408 at the deadline. `return-partial` returns whatever finished in time.",
 			InnerField: "behavior",
 		},
 	},
@@ -147,33 +147,33 @@ var peopleEnrich = requestflag.WithInnerFlags(cli.Command{
 
 var peopleSearch = requestflag.WithInnerFlags(cli.Command{
 	Name:    "search",
-	Usage:   "Find people from a plain-language description, such as\n`VPs of sales at solar companies in California` (`semantic`, the default), or\nfrom exact filters such as titles, location and years of experience\n(`explicit`). Each result includes the current role and employer, location,\nyears of experience, skills, schools, and public profile URLs. Pages with no\nmatches are free.",
+	Usage:   "Search 1 billion people in plain language, such as\n`VPs of sales at solar companies in California`, or with exact filters. Get\ntheir role, employer, skills, and profiles.",
 	Suggest: true,
 	Flags: []cli.Flag{
 		&requestflag.Flag[string]{
 			Name:     "query",
-			Usage:    "Plain-language description of the people to find. Up to 500 characters in `fast` mode and 5000 in `ultra` mode.",
+			Usage:    "Describe the people you want, in plain language. Up to 500 characters in `fast` mode and 5000 in `ultra` mode.",
 			BodyPath: "query",
 		},
 		&requestflag.Flag[string]{
 			Name:     "cursor",
-			Usage:    "Cursor from the previous page's `next_cursor`. Omit for the first page. Send the same `query`, `mode`, and `filters` with it.",
+			Usage:    "`next_cursor` from the previous page. Keep the same `query`, `mode`, and `filters`.",
 			BodyPath: "cursor",
 		},
 		&requestflag.Flag[map[string]any]{
 			Name:     "filters",
-			Usage:    "Constraints every result must match, in addition to `query`.",
+			Usage:    "Filters every result must match.",
 			BodyPath: "filters",
 		},
 		&requestflag.Flag[string]{
 			Name:     "mode",
-			Usage:    "`fast` matches people on basic criteria such as role, location, or background; `ultra` runs a deeper search, checks every candidate against each criterion in your query, and adds a `match` score. Complex `ultra` searches can take up to 30 seconds, so set your client timeout to match.",
+			Usage:    "`fast` (10 credits) matches role, location, and background. `ultra` (50 credits) checks every person against each part of your query and adds a `match` score. It can take up to 30 seconds, so set your client timeout to match.",
 			Default:  "fast",
 			BodyPath: "mode",
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "tag",
-			Usage:    "Labels for this request. Filter usage and request logs by them in the dashboard or with `GET /org/logs`.",
+			Usage:    "Labels for this request. Filter usage and logs by them in the dashboard or with `GET /org/logs`.",
 			BodyPath: "tags",
 		},
 		&requestflag.Flag[string]{
@@ -235,7 +235,7 @@ var peopleSearch = requestflag.WithInnerFlags(cli.Command{
 		},
 		&requestflag.Flag[[]string]{
 			Name:     "title",
-			Usage:    "Current job titles; a title matches when it contains every word of any one entry (`vp sales` matches `VP of Sales, EMEA`).",
+			Usage:    "Current job titles. A title matches when it contains every word of an entry, so `vp sales` matches `VP of Sales, EMEA`.",
 			Default:  []string{},
 			BodyPath: "titles",
 		},
