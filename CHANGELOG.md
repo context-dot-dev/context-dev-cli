@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.35.0](https://github.com/context-dot-dev/context-dev-cli/compare/v1.34.1...v1.35.0) (2026-12-17)
+
+
+### Features
+
+* **news:** allow seven more publisher countries in search ([#4134](https://github.com/context-dot-dev/context-dev-cli/issues/4134)) ([e00a054](https://github.com/context-dot-dev/context-dev-cli/commit/e00a054aacfc9f80969fb58dc847f1ebf7011ae9))
+
+
+### Chores
+
+* **ml:** merge main and use shared TEI authentication for Modal ingestion ([e00a054](https://github.com/context-dot-dev/context-dev-cli/commit/e00a054aacfc9f80969fb58dc847f1ebf7011ae9))
+
+
+### Refactors
+
+* **scholar:** keep the ingestion deployment separate in the shared Modal script ([e00a054](https://github.com/context-dot-dev/context-dev-cli/commit/e00a054aacfc9f80969fb58dc847f1ebf7011ae9))
+
 ## [1.34.1](https://github.com/context-dot-dev/context-dev-cli/compare/v1.34.0...v1.34.1) (2026-12-17)
 
 
