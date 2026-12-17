@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.34.1](https://github.com/context-dot-dev/context-dev-cli/compare/v1.34.0...v1.34.1) (2026-12-17)
+
+
+### Documentation
+
+* **openapi:** rewrite public API descriptions for customers ([#4092](https://github.com/context-dot-dev/context-dev-cli/issues/4092)) ([94ffd88](https://github.com/context-dot-dev/context-dev-cli/commit/94ffd882c91ef036f0a5cab2df1ab859d74cbea2))
+
 ## [1.34.0](https://github.com/context-dot-dev/context-dev-cli/compare/v1.33.1...v1.34.0) (2026-12-16)
 
 
