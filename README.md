@@ -298,7 +298,7 @@ Look for `scrape` in the tool trace. You control tool approvals in your client.
 <details>
 <summary><strong>Supported clients, local MCP, and setup options</strong></summary>
 
-Choose from `agy` (Antigravity CLI), `claude-code`, `codex`, `copilot`, `cursor`, `gemini`, `hermes`, `openclaw`, `opencode`, `pi`, and `windsurf`. Separate multiple clients with commas, as in `--client codex,claude-code`. See [client support](docs/cli-design.md#agent-adapters) for the files each client uses.
+Choose from `agy` (Antigravity CLI, personal skill only), `claude-code`, `codex`, `copilot`, `cursor`, `gemini`, `hermes`, `openclaw`, `opencode`, `pi`, and `windsurf`. Separate multiple clients with commas, as in `--client codex,claude-code`. See [client support](docs/cli-design.md#agent-adapters) for the files each client uses.
 
 | Command | What it does |
 | --- | --- |

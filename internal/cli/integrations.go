@@ -54,7 +54,6 @@ func clients(home string, project bool) []client {
 		{"claude-code", "claude", claude, skill(claude), filepath.Join(claude, "CLAUDE.md"), ccMCP, filepath.Join(claude, "settings.json")},
 		{"codex", "codex", codex, skill(path("", ".agents")), filepath.Join(codex, "AGENTS.md"), filepath.Join(codex, "config.toml"), filepath.Join(codex, "config.toml")},
 		{"cursor", "cursor", path("", ".cursor"), skill(path("", ".cursor")), "", path("", ".cursor/mcp.json"), ""},
-		{"agy", "agy", path("", ".gemini/antigravity-cli"), skill(path("", ".gemini/config")), "", "", ""},
 		{"gemini", "gemini", gemini, skill(gemini), filepath.Join(gemini, "GEMINI.md"), filepath.Join(gemini, "settings.json"), ""},
 		{"opencode", "opencode", opencode, skill(opencode), filepath.Join(opencode, "AGENTS.md"), filepath.Join(opencode, "opencode.json"), ""},
 		{"copilot", "copilot", path("", ".copilot"), skill(path("", ".copilot")), "", path("", ".copilot/mcp-config.json"), ""},
@@ -82,8 +81,6 @@ func clients(home string, project bool) []client {
 						}
 					}
 				}
-			case "agy":
-				c.skill = skill(path("", ".agents"))
 			case "gemini":
 				c.rule = path("", "GEMINI.md")
 			case "cursor":
@@ -100,6 +97,8 @@ func clients(home string, project bool) []client {
 				c.rule = path("", "AGENTS.md")
 			}
 		}
+	} else {
+		list = append(list, client{"agy", "agy", path("", ".gemini/antigravity-cli"), skill(path("", ".gemini/config")), "", "", ""})
 	}
 	return list
 }
@@ -190,25 +189,42 @@ func inspectFile(path string) ([]byte, fs.FileMode, bool, error) {
 }
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
-// A checkout can change between setup and undo, including replacing its
-// config directories with links. Repeat the check whenever we inspect a file.
-func (m entry) inspect() ([]byte, fs.FileMode, bool, error) {
-	if m.Scope != "user" && m.Scope != "" {
-		rel, err := filepath.Rel(m.Scope, m.Path)
-		if err != nil || !filepath.IsLocal(rel) || rel == "." {
-			return nil, 0, false, fmt.Errorf("invalid project config path")
+// Check from the root down so even a metadata lookup cannot cross a link.
+func checkParents(root, path, label string) error {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return fmt.Errorf("invalid %s config path", label)
+	}
+	dir := root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		info, err := os.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
 		}
-		for dir := filepath.Dir(m.Path); ; dir = filepath.Dir(dir) {
-			info, err := os.Lstat(dir)
-			if err == nil && info.Mode()&os.ModeSymlink != 0 {
-				return nil, 0, false, fmt.Errorf("refusing symlinked project directory %s", dir)
-			}
-			if dir == m.Scope {
-				break
-			}
-			if filepath.Dir(dir) == dir {
-				return nil, 0, false, fmt.Errorf("invalid project config path")
-			}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing symlinked %s directory %s", label, dir)
+		}
+		dir = filepath.Join(dir, part)
+	}
+	return nil
+}
+
+// Directories can be replaced between setup, apply and undo.
+func (m entry) inspect() ([]byte, fs.FileMode, bool, error) {
+	if m.Scope == "user" && m.Client == "agy" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, 0, false, err
+		}
+		if err := checkParents(home, m.Path, "Antigravity"); err != nil {
+			return nil, 0, false, err
+		}
+	} else if m.Scope != "user" && m.Scope != "" {
+		if err := checkParents(m.Scope, m.Path, "project"); err != nil {
+			return nil, 0, false, err
 		}
 	}
 	return inspectFile(m.Path)
@@ -331,9 +347,9 @@ func prepare(m manifest, targets []entry, undo bool) ([]change, error) {
 			if !undo && item.Kind == "mcp" && item.MCPAuth != "" && old.MCPAuth != item.MCPAuth {
 				return nil, invalid("The managed %s MCP registration uses a different credential mode. Review setup undo --client %s --dry-run before reconfiguring", item.Client, item.Client)
 			}
-			if !undo && (item.Kind == "rule" || item.Kind == "skill") && !slices.Contains(old.owners(), item.Client) {
+			if !undo && item.Kind == "rule" && !slices.Contains(old.owners(), item.Client) {
 				if item.Scope != old.Scope {
-					return nil, fmt.Errorf("%s at %s already belongs to another scope", item.Kind, item.Path)
+					return nil, fmt.Errorf("rule at %s already belongs to another scope", item.Path)
 				}
 				old.Shared = append(old.Shared, item.Client)
 				shared = true

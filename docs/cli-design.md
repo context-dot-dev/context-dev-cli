@@ -55,7 +55,7 @@ Use `--dry-run` to preview an action before confirming it. Use `--yes` only for 
 
 | Client ID | Skill | Additional preference | Optional local MCP |
 |---|---|---|---|
-| `agy` | Antigravity CLI skills | Skill only | No |
+| `agy` | Antigravity CLI (user only) | Skill only | No |
 | `claude-code` | Claude skills | CLAUDE.md | Yes |
 | `codex` | Agent skills | AGENTS.md | Yes |
 | `cursor` | Cursor skills | Project rule | Yes |
@@ -68,7 +68,7 @@ Use `--dry-run` to preview an action before confirming it. Use `--yes` only for 
 
 For stronger routing with Hermes or OpenClaw, run `context-dev setup --scope project --client hermes` or `context-dev setup --scope project --client openclaw` in the active workspace. Review the diff before sharing it. Clients that read the same AGENTS.md share one block. Uninstalling one preference keeps the block until you undo the last client.
 
-Antigravity CLI needs a standalone file because it can list a linked skill but fail to read it. `context-dev setup --client agy` installs `~/.gemini/config/skills/context-web/SKILL.md` independently of `GEMINI_CLI_HOME`. With `--scope project`, Antigravity and Codex share the skill under `.agents/skills`.
+Antigravity CLI supports personal setup only. Run `context-dev setup --client agy` to install a standalone copy at `~/.gemini/config/skills/context-web/SKILL.md`, independent of `GEMINI_CLI_HOME`. Setup refuses symlinked directories because Antigravity can list a linked skill but fail to read it.
 
 For Gemini CLI, try `context-dev init --client gemini --mcp --anonymous` to connect the local tools for basic web tasks. Approve search and scrape in your client. A shell policy can allow an explicitly supplied URL and block one returned by search. Respect that decision and review the policy before continuing.
 

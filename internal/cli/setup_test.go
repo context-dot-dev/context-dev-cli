@@ -157,6 +157,15 @@ func TestAntigravityDiscovery(t *testing.T) {
 	if !strings.Contains(out, "Install gemini rule") || !strings.Contains(out, "Install agy skill") {
 		t.Fatal(out)
 	}
+	custom := t.TempDir()
+	t.Setenv("GEMINI_CLI_HOME", custom)
+	if err := os.Mkdir(filepath.Join(custom, ".gemini"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = invoke(t, a, 0, "setup", "--all", "--dry-run")
+	if !strings.Contains(out, filepath.Join(custom, ".gemini", "GEMINI.md")) {
+		t.Fatal(out)
+	}
 }
 
 func TestAntigravityBinaryDiscovery(t *testing.T) {
@@ -184,27 +193,88 @@ func TestAntigravityBinaryDiscovery(t *testing.T) {
 	}
 }
 
-func TestAntigravitySharesProjectSkillWithCodex(t *testing.T) {
-	isolate(t)
+func TestAntigravityPersonalOnly(t *testing.T) {
+	home := isolate(t)
+	t.Setenv("PATH", t.TempDir())
 	project := t.TempDir()
 	t.Chdir(project)
 	a := testApp(t, nil)
-	path := filepath.Join(project, ".agents/skills/context-web/SKILL.md")
-	invoke(t, a, 0, "setup", "--scope", "project", "--client", "agy", "--yes")
-	if exists(filepath.Join(project, "AGENTS.md")) || textFile(t, path) != string(skills.Web) {
-		t.Fatal("expected only the project skill")
+	for _, clients := range []string{"agy", "codex,agy"} {
+		_, msg := invoke(t, a, 2, "setup", "--scope", "project", "--client", clients, "--yes")
+		if !strings.Contains(msg, "context-dev setup --client agy") {
+			t.Fatal(msg)
+		}
 	}
-	invoke(t, a, 0, "setup", "skills", "--scope", "project", "--client", "codex", "--yes")
-	for _, client := range []string{"agy", "codex"} {
-		out, _ := invoke(t, a, 0, "setup", "status", "--scope", "project", "--client", client)
-		if !strings.Contains(out, client+"  skill  installed") || textFile(t, path) != string(skills.Web) {
+	if files, err := os.ReadDir(project); err != nil || len(files) != 0 {
+		t.Fatal("rejected setup changed the project", files, err)
+	}
+
+	for _, dir := range []string{".gemini/antigravity-cli", ".codex"} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, _ := invoke(t, a, 0, "setup", "--scope", "project", "--all", "--yes")
+	if !strings.Contains(out, "Install codex skill") || strings.Contains(out, "Install agy") || strings.Contains(out, "Install gemini") {
+		t.Fatal(out)
+	}
+}
+
+func TestAntigravityRejectsLinkedSkillDirectory(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
+	dir := filepath.Join(home, ".gemini/config/skills")
+	shared := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Insert the link after planning to exercise the pre-write check.
+	items, _, err := targets("setup", setupFlags{scope: "user", clients: []string{"agy"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, err := prepare(manifest{}, items, false)
+	if err != nil || len(changes) != 1 {
+		t.Fatal("expected one planned skill", err)
+	}
+	if err := os.Symlink(shared, dir); err != nil {
+		t.Skip("symlinks unavailable", err)
+	}
+	if err := changes[0].apply(); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Fatal("apply missed the link", err)
+	}
+	_, msg := invoke(t, a, 1, "setup", "--client", "agy", "--yes")
+	if !strings.Contains(msg, dir) {
+		t.Fatal(msg)
+	}
+	if target, err := os.Readlink(dir); err != nil || target != shared {
+		t.Fatal("setup replaced the link", err)
+	}
+	if files, err := os.ReadDir(shared); err != nil || len(files) != 0 {
+		t.Fatal("setup wrote through the link", files, err)
+	}
+}
+
+func TestGeminiDiscoveryAfterAntigravityUndo(t *testing.T) {
+	home := isolate(t)
+	t.Setenv("PATH", t.TempDir())
+	a := testApp(t, nil)
+	gemini := filepath.Join(home, ".gemini")
+	if err := os.Mkdir(gemini, 0700); err != nil {
+		t.Fatal(err)
+	}
+	checkGemini := func() {
+		t.Helper()
+		out, _ := invoke(t, a, 0, "setup", "--all", "--dry-run")
+		if !strings.Contains(out, "Install gemini rule") || strings.Contains(out, "Install agy") {
 			t.Fatal(out)
 		}
-		invoke(t, a, 0, "setup", "undo", "--scope", "project", "--client", client, "--yes")
 	}
-	if exists(path) {
-		t.Fatal("last owner removed but project skill remains")
-	}
+	checkGemini()
+	invoke(t, a, 0, "setup", "--client", "agy", "--yes")
+	invoke(t, a, 2, "setup", "--all", "--dry-run")
+	invoke(t, a, 0, "setup", "undo", "--client", "agy", "--yes")
+	checkGemini()
 }
 
 func TestCustomAgentHomesStaySeparateFromProjects(t *testing.T) {
