@@ -153,12 +153,13 @@ test('only successful canonical main pushes can request the release App token', 
     "github.repository == 'context-dot-dev/context-dev-cli'",
     "github.event_name == 'push'", "github.ref == 'refs/heads/main'",
     "!github.event.deleted", "vars.CLI_RELEASE_SIGNER != ''",
-    "needs: test", "environment: cli-tag", "id-token: write",
+    "needs: test", "environment: cli-tag", "contents: read",
     "permission-contents: write", "repositories: context-dev-cli",
     "persist-credentials: false", "steps.app.outputs.token",
-    "secrets.CLI_RELEASE_KEY", "vars.CLI_RELEASE_APP_CLIENT_ID"
+    "secrets.CLI_RELEASE_KEY", "vars.CLI_RELEASE_APP_CLIENT_ID",
+    "private-key: ${{ secrets.CLI_RELEASE_APP_PRIVATE_KEY }}"
   ]) assert(tagJob.includes(constraint),constraint);
   assert.match(tagJob,/uses: actions\/create-github-app-token@[a-f0-9]{40}/);
-  assert.doesNotMatch(tagJob,/always\(|private-key:|secrets: inherit/);
-  assert.doesNotMatch(ci.split('\n  tag:\n')[0],/CLI_RELEASE_KEY|id-token: write/);
+  assert.doesNotMatch(tagJob,/always\(|id-token: write|secrets: inherit|^\s+contents: write/m);
+  assert.doesNotMatch(ci.split('\n  tag:\n')[0],/CLI_RELEASE_|id-token: write|secrets\./);
 });
