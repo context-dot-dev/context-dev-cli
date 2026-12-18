@@ -36,8 +36,8 @@ Open `webhooks.md` in your editor. To read the page in your terminal, leave off 
 
 `--anonymous` ignores saved credentials, so you won't spend credits. You can search the web (up to 10 results without highlights) and read pages as Markdown or HTML within the [anonymous rate limits](https://docs.context.dev/keyless).
 
-- **npm reports `ENOVERSIONS`?** A minimum release age can exclude every version. Pin an eligible npm release when available or, if policy permits, use a [native installer](#without-nodejs) and run `context-dev` directly.
-- **Private local search warning?** `--anonymous` alone won't unblock search. Add `--online` to the search above to send just that public query to Context.dev. Audit scripts for private queries before [migrating to v2](docs/cli-design.md#upgrade-safely). Migration enables online search for all v2 calls, including scripts.
+- **npm reports `ENOVERSIONS`?** If your minimum release age excludes every version, keep the npm policy in place. Wait for an eligible release or, if permitted, use a [native installer](#without-nodejs). [Upgrading from v1?](docs/cli-design.md#upgrade-safely) Audit callers first.
+- **Private local search warning?** `--anonymous` alone won't unblock search. Add `--online` to the search above to send just that public query to Context.dev. The warning depends on leftover v1 files. [Migration](docs/cli-design.md#upgrade-safely) enables online search for all v2 calls, including scripts.
 
 ## Install
 
