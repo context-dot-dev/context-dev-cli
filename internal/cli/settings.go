@@ -14,7 +14,6 @@ import (
 	"github.com/tailscale/hujson"
 )
 
-const codexMCP = "[mcp_servers.context-dev]\ncommand = \"context-dev\"\nargs = [\"mcp\"]\n"
 const disabled = "web_search = \"disabled\"\n"
 
 func editTOML(m *entry, b []byte, undo, owned bool) ([]byte, error) {
@@ -24,6 +23,11 @@ func editTOML(m *entry, b []byte, undo, owned bool) ([]byte, error) {
 	}
 	out := bytes.Clone(b)
 	if m.Kind == "mcp" {
+		args := `"mcp"`
+		if m.MCPAuth != "" {
+			args += ", " + strconv.Quote(m.MCPAuth)
+		}
+		codexMCP := "[mcp_servers.context-dev]\ncommand = \"context-dev\"\nargs = [" + args + "]\n"
 		server := obj(obj(root["mcp_servers"])["context-dev"])
 		if owned {
 			if bytes.Count(b, []byte(codexMCP)) != 1 || len(server) != 2 {
@@ -186,10 +190,14 @@ func editJSON(m *entry, b []byte, undo, owned bool) ([]byte, error) {
 			delete(section, "deny")
 		}
 	} else {
-		target := object{"command": "context-dev", "args": []any{"mcp"}}
+		args := []any{"mcp"}
+		if m.MCPAuth != "" {
+			args = append(args, m.MCPAuth)
+		}
+		target := object{"command": "context-dev", "args": args}
 		switch m.Client {
 		case "opencode":
-			target = object{"type": "local", "command": []any{"context-dev", "mcp"}}
+			target = object{"type": "local", "command": append([]any{"context-dev"}, args...)}
 		case "claude-code":
 			target["type"] = "stdio"
 		case "copilot":

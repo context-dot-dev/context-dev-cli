@@ -136,6 +136,39 @@ func TestSharedProjectInstructions(t *testing.T) {
 		t.Fatal("ignored client-specific instructions")
 	}
 }
+
+func TestMCPRegistrationKeepsCredentialMode(t *testing.T) {
+	for _, mode := range []string{"--anonymous", "--profile=work"} {
+		t.Run(mode, func(t *testing.T) {
+			isolate(t)
+			a := testApp(t, nil)
+			t.Setenv("CONTEXT_DEV_API_KEY", "never-write-this")
+			args := []string{"setup", "mcp", "--client", "codex,claude-code,opencode,gemini,cursor,windsurf,copilot", "--yes", "--json"}
+			invoke(t, a, 0, append(args, mode)...)
+			out, _ := invoke(t, a, 0, args...)
+			if decode(t, out)["changed"] != float64(0) {
+				t.Fatal("unrequested credential change", out)
+			}
+			invoke(t, a, 2, append(args, "--profile=other")...)
+			state, err := readState()
+			if err != nil || len(state) != 7 {
+				t.Fatal(err, len(state))
+			}
+			for _, entry := range state {
+				b := textFile(t, entry.Path)
+				if !strings.Contains(b, mode) || strings.Contains(b, "never-write-this") {
+					t.Fatal(entry.Client)
+				}
+			}
+			invoke(t, a, 0, "setup", "undo", "--yes")
+			for _, entry := range state {
+				if exists(entry.Path) {
+					t.Fatal("left a registration behind", entry.Client)
+				}
+			}
+		})
+	}
+}
 func TestTOMLStrictMCPAndUndo(t *testing.T) {
 	for _, original := range []string{"", "[model]\nweb_search = 'live'\n", "# preferences\nweb_search = 'cached' # keep\n[projects]\n", "web_search = \"disabled\"\n"} {
 		t.Run(original, func(t *testing.T) {

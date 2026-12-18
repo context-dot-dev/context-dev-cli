@@ -7,6 +7,7 @@ import {mkdtempSync,readFileSync,readdirSync,rmSync,mkdirSync,existsSync} from '
 import {tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
 import {promisify} from 'node:util';
+import {setTimeout as delay} from 'node:timers/promises';
 const exec=promisify(execFile);
 const version=process.argv[2]?.replace(/^v/,'');
 const dir=resolve('dist',version,'npm');
@@ -58,6 +59,11 @@ try{
  assert(existsSync(native));
  await exec(native,['uninstall','--yes'],options);
  assert(!existsSync(native));
+ if (process.platform==='win32') {
+  const leftovers=()=>readdirSync(dirname(native)).filter(n=>n.startsWith('.context-dev-old-'));
+  for(let i=0;i<100 && leftovers().length;i++) await delay(200);
+  assert.deepEqual(leftovers(),[]);
+ }
  console.log('Verified npm resolution, argv, exits, installation, cache removal, native version, undo and uninstall.');
 }finally{
  registry.close();

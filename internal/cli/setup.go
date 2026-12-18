@@ -239,6 +239,23 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	if e != nil {
 		return e
 	}
+	if kind == "mcp" || flags.withMCP {
+		mode := ""
+		switch {
+		case a.opts.anonymous:
+			mode = "--anonymous"
+		case a.opts.profile != "":
+			mode = "--profile=" + a.opts.profile
+		}
+		if mode != "" {
+			for i := range items {
+				if items[i].Kind == "mcp" {
+					items[i].MCPAuth = mode
+				}
+			}
+			notes = append(notes, "Start local MCP servers with "+mode+". Shell commands keep their own credential settings.")
+		}
+	}
 	changes, e := prepare(state, items, kind == "undo")
 	if e != nil {
 		return e

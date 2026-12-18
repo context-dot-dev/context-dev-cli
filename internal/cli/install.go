@@ -183,7 +183,7 @@ func (p binaryPlan) install(b []byte) error {
 			return fmt.Errorf("installed binary changed during setup")
 		}
 	}
-	if e := atomicWrite(p.target, b, 0755); e != nil {
+	if e := replaceExecutable(p.target, p.prior, b); e != nil {
 		return e
 	}
 	if e := atomicWrite(p.marker, []byte(digest(b)), 0600); e != nil {
@@ -352,7 +352,7 @@ func (a *application) uninstall() *cobra.Command {
 		if current, e := fileHash(p.target); e != nil || current != p.prior {
 			return fmt.Errorf("binary changed during uninstall")
 		}
-		if e = removeExecutable(p.target); e != nil {
+		if e = removeExecutable(p.target, p.prior); e != nil {
 			return e
 		}
 		if e = os.Remove(p.marker); e != nil {

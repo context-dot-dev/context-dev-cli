@@ -62,6 +62,7 @@ context-dev setup --client codex,claude-code --dry-run
 context-dev setup --client codex,claude-code
 context-dev setup skills --client pi
 context-dev setup mcp --client cursor
+context-dev setup mcp --client codex --anonymous
 context-dev setup --scope project --client codex
 context-dev setup status
 context-dev doctor --live
@@ -69,6 +70,8 @@ context-dev setup undo --client codex
 ```
 
 Setup installs the [web skill](skills/context-web/SKILL.md) and, where supported, a short preference for public-web research. Existing web tools stay available. Use `setup defaults --strict --client codex` or `setup defaults --strict --client claude-code` only if you want to disable native search in that client. Claude Code strict mode also blocks its native fetch tool. Verify before opting in. Undo removes managed entries in the selected scope. The optional local `mcp` command serves only search, scrape and enrich.
+
+Use `setup mcp --anonymous` to pin a local server to keyless reads, even when your terminal has a key. Use `--profile work` instead to select an existing OAuth profile. Neither option copies credentials into an agent's settings. Review the plan that `setup undo --dry-run` produces before changing a managed registration.
 
 ## Scripts and agents
 
