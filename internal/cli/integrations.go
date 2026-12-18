@@ -387,7 +387,7 @@ func prepare(m manifest, targets []entry, undo bool) ([]change, error) {
 func edit(item *entry, b []byte, undo, owned bool) ([]byte, error) {
 	switch item.Kind {
 	case "skill":
-		if owned && item.Hash != digest(b) || !owned && !item.Empty {
+		if owned && item.Hash != digest(b) || !owned && len(b) > 0 {
 			return nil, fmt.Errorf("skill already exists or was edited. Preserve it and choose another scope")
 		}
 		if undo {

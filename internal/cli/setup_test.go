@@ -122,13 +122,11 @@ func TestAntigravitySkill(t *testing.T) {
 	if exists(path) {
 		t.Fatal("undo left the standalone skill behind")
 	}
-	for _, content := range []string{"", string(skills.Web)} {
-		writeTestFile(t, path, content)
-		invoke(t, a, 1, "setup", "--client", "agy", "--yes")
-		invoke(t, a, 0, "setup", "undo", "--client", "agy", "--yes")
-		if textFile(t, path) != content {
-			t.Fatal("changed an unmanaged skill")
-		}
+	writeTestFile(t, path, string(skills.Web))
+	invoke(t, a, 1, "setup", "--client", "agy", "--yes")
+	invoke(t, a, 0, "setup", "undo", "--client", "agy", "--yes")
+	if textFile(t, path) != string(skills.Web) {
+		t.Fatal("changed an unmanaged skill")
 	}
 }
 
