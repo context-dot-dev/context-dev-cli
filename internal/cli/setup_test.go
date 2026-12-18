@@ -118,6 +118,28 @@ func TestAntigravitySkill(t *testing.T) {
 	if textFile(t, path) != string(skills.Web) {
 		t.Fatal("refresh did not update the standalone skill")
 	}
+
+	writeTestFile(t, path, "local edits")
+	for _, cmd := range [][]string{{"setup"}, {"setup", "refresh"}, {"setup", "undo"}} {
+		_, msg := invoke(t, a, 1, append(cmd, "--client", "agy", "--yes")...)
+		if !strings.Contains(msg, "skill was edited") || !strings.Contains(msg, "backup location outside the skill directory") ||
+			!strings.Contains(msg, "retry removal") || !strings.Contains(msg, "setup skills --client agy") ||
+			strings.Contains(msg, "another scope") {
+			t.Fatalf("%s: %s", cmd, msg)
+		}
+		if textFile(t, path) != "local edits" {
+			t.Fatalf("%s changed the edited skill", cmd)
+		}
+	}
+	backup := filepath.Join(home, "SKILL.md.bak")
+	if err := os.Rename(path, backup); err != nil {
+		t.Fatal(err)
+	}
+	invoke(t, a, 0, "setup", "skills", "--client", "agy", "--yes")
+	if textFile(t, path) != string(skills.Web) || textFile(t, backup) != "local edits" {
+		t.Fatal("expected setup to reinstall the skill and preserve the backup")
+	}
+
 	invoke(t, a, 0, "setup", "undo", "--client", "agy", "--yes")
 	if exists(path) {
 		t.Fatal("undo left the standalone skill behind")

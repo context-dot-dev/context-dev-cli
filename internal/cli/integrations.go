@@ -403,11 +403,12 @@ func prepare(m manifest, targets []entry, undo bool) ([]change, error) {
 func edit(item *entry, b []byte, undo, owned bool) ([]byte, error) {
 	switch item.Kind {
 	case "skill":
+		const backup = "Move SKILL.md to a backup location outside the skill directory"
 		if !owned && len(b) > 0 {
-			return nil, fmt.Errorf("unmanaged skill already exists. Move SKILL.md to a backup location outside the skill directory, then retry setup")
+			return nil, fmt.Errorf("unmanaged skill already exists. %s, then retry setup", backup)
 		}
 		if owned && item.Hash != digest(b) {
-			return nil, fmt.Errorf("skill already exists or was edited. Preserve it and choose another scope")
+			return nil, fmt.Errorf("managed skill was edited. %s, then retry removal or run setup skills --client %s in the original scope to reinstall", backup, item.Client)
 		}
 		if undo {
 			return nil, nil
