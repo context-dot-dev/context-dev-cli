@@ -424,12 +424,7 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 	if a.opts.idempotencyKey != "" && r.Method == "POST" && (r.Path == "/batch/submit" || strings.HasSuffix(r.Path, "/retry")) {
 		req.Header.Set("Idempotency-Key", a.opts.idempotencyKey)
 	}
-	// Distinguish live diagnostics from ordinary CLI requests in usage metrics.
-	client := "ContextDev/CLI "
-	if a.check {
-		client = "ContextDev/CLI-Check "
-	}
-	req.Header.Set("User-Agent", client+a.version)
+	a.setClientHeaders(req.Header, token != "")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

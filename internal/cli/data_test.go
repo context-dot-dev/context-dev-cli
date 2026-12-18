@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -20,6 +21,13 @@ import (
 func isolate(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
+	for _, agent := range agentMarkers {
+		for _, key := range agent.keys {
+			t.Setenv(key, "")
+		}
+	}
+	t.Setenv("CONTEXT_DEV_NO_TELEMETRY", "")
+	t.Setenv("DO_NOT_TRACK", "")
 	for _, k := range []string{"HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"} {
 		t.Setenv(k, dir)
 	}
@@ -248,7 +256,11 @@ func TestWireTargetsAndRendering(t *testing.T) {
 	var count atomic.Int32
 	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
 		count.Add(1)
-		if r.Header.Get("User-Agent") != "ContextDev/CLI 2.0.0-test" {
+		wantClient := "ContextDev/CLI 2.0.0-test"
+		if r.Header.Get("Authorization") != "" {
+			wantClient += " (" + runtime.GOOS + "; " + runtime.GOARCH + ")"
+		}
+		if r.Header.Get("User-Agent") != wantClient {
 			t.Error("missing agent identifier")
 		}
 		if r.URL.Path == "/v1/search" {
