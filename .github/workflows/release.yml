@@ -19,6 +19,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      tag-object: ${{ steps.verify.outputs.tag-object }}
     env:
       TAG: ${{ inputs.tag }}
       CONTEXT_DEV_OAUTH_CLIENT_ID: ${{ vars.CONTEXT_DEV_OAUTH_CLIENT_ID }}
@@ -28,9 +30,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify tag and source
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$TAG" =~ ^v2\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
-          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA"
+          tag_object=$(git rev-parse "refs/tags/$TAG^{tag}")
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" |
+            jq -e --arg tag "$TAG" --arg sha "$GITHUB_SHA" \
+              '.tag == $tag and .verification.verified == true and .object.type == "commit" and .object.sha == $sha'
+          echo "tag-object=$tag_object" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -73,8 +82,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          VERIFIED_TAG: ${{ needs.build.outputs.tag-object }}
         run: |
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          test -n "$VERIFIED_TAG"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$VERIFIED_TAG"
           extra=()
           if [[ "$TAG" == *-rc.* ]]; then extra+=(--prerelease); fi
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${extra[@]}" "${TAG#v}"/release/* "${TAG#v}"/npm/*.tgz

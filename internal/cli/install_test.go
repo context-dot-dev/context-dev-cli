@@ -2,12 +2,81 @@ package cli
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+type updateTransport func(*http.Request) (*http.Response, error)
+
+func (f updateTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestUpdateOnlyInstallsVerifiedBytes(t *testing.T) {
+	isolate(t)
+	a := testApp(t, nil)
+	t.Setenv("CONTEXT_DEV_API_KEY", "never-send-to-github")
+	executable, _ := nativePath()
+	marker, _ := statePath("binary.sha256")
+	name := "context-dev-" + runtime.GOOS + "-" + runtime.GOARCH
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	const tag = "v2.1.0"
+	url := "https://github.com/" + repo + "/releases/download/" + tag + "/" + name
+	content := "new executable bytes"
+	asset := object{"name": name, "browser_download_url": url, "digest": "sha256:" + digest([]byte(content))}
+	downloads := 0
+	a.http.Transport = updateTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("X-API-Key") != "" {
+			t.Fatal("credential escaped to GitHub")
+		}
+		var body string
+		switch r.URL.String() {
+		case latestRelease:
+			b, _ := json.Marshal(object{"tag_name": tag, "assets": []object{asset}})
+			body = string(b)
+		case url:
+			downloads++
+			body = content
+		default:
+			t.Fatalf("unexpected download from %q", r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})
+	invoke(t, a, 0, "update", "--check")
+	if downloads != 0 || exists(executable) {
+		t.Fatal("checking for updates had side effects")
+	}
+	invoke(t, a, 0, "init", "--install-only", "--offline", "--yes")
+	before := textFile(t, marker)
+	asset["browser_download_url"] = "https://example.com/other"
+	invoke(t, a, 1, "update", "--yes")
+	if downloads != 0 {
+		t.Fatal("accepted an unrelated asset")
+	}
+	asset["browser_download_url"] = url
+	content = "corrupted"
+	_, stderr := invoke(t, a, 1, "update", "--yes")
+	actual, err := fileHash(executable)
+	if err != nil || actual != before || textFile(t, marker) != before || !strings.Contains(stderr, "digest mismatch") {
+		t.Fatal("corrupt update affected the managed binary", stderr, err)
+	}
+	content = "new executable bytes"
+	invoke(t, a, 0, "update", "--yes")
+	if downloads != 2 || textFile(t, executable) != content || textFile(t, marker) != digest([]byte(content)) {
+		t.Fatal("verified update did not install")
+	}
+	writeTestFile(t, executable, "external replacement")
+	invoke(t, a, 1, "update", "--yes")
+	invoke(t, a, 1, "uninstall", "--yes")
+	if textFile(t, executable) != "external replacement" {
+		t.Fatal("replaced a user-managed file")
+	}
+}
 
 func TestLegacyLinkMigration(t *testing.T) {
 	if runtime.GOOS == "windows" {
