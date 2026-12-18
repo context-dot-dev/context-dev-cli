@@ -62,6 +62,7 @@ type failure struct {
 	Retryable          bool   `json:"retryable"`
 	NextCommand        string `json:"next_command,omitempty"`
 	RequiredPermission string `json:"required_permission,omitempty"`
+	ResumeCursor       string `json:"resume_cursor,omitempty"`
 }
 
 func (e *failure) Error() string { return e.Message }
@@ -95,7 +96,7 @@ func (a *application) execute(ctx context.Context, args []string) int {
 			f.Code = "INVALID_INPUT"
 		}
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil && f.Code != "INTERRUPTED" {
 		f = problem(130, "INTERRUPTED", "Operation interrupted")
 	}
 	if f.NextCommand == "" {
@@ -129,6 +130,9 @@ func (a *application) execute(ctx context.Context, args []string) int {
 		}
 		if f.Retry != "" {
 			fmt.Fprintln(a.stderr, "Retry after", clean(f.Retry))
+		}
+		if f.ResumeCursor != "" && !strings.Contains(f.NextCommand, "--cursor "+f.ResumeCursor) {
+			fmt.Fprintln(a.stderr, "Resume cursor", f.ResumeCursor)
 		}
 		if f.NextCommand != "" && !strings.Contains(f.Message, f.NextCommand) {
 			fmt.Fprintln(a.stderr, "Next step", f.NextCommand)

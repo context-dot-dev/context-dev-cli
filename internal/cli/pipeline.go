@@ -91,6 +91,19 @@ func (a *application) scrapeLines(ctx context.Context, p object) error {
 		return json.NewEncoder(a.out).Encode(out)
 	}
 	if a.opts.budgetSet {
+		// A local preview never opens the credential store. On a real run
+		// resolve implicit keyless mode once and keep it for the whole list,
+		// even if another process signs in between two URLs.
+		if !a.opts.anonymous && keyless("scrape", p) {
+			cred, e := a.credential(ctx, false, "")
+			if e != nil {
+				return e
+			}
+			if cred.Token == "" {
+				a.opts.anonymous = true
+				cost = price{}
+			}
+		}
 		if err = cost.check(a.opts.maxCredits); err != nil {
 			return err
 		}

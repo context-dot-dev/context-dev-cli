@@ -573,3 +573,87 @@ func TestResearchAndAccountRendering(t *testing.T) {
 		}
 	}
 }
+
+func TestAnonymousPipelineBudget(t *testing.T) {
+	isolate(t)
+	var calls atomic.Int32
+	marker, _ := statePath("profiles", "default")
+	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("credential used on a keyless pipeline")
+		}
+		if calls.Add(1) == 1 {
+			// Simulate a concurrent login. Later URLs must still be anonymous.
+			if err := atomicWrite(marker, nil, 0600); err != nil {
+				t.Error(err)
+			}
+		}
+		fmt.Fprint(w, `{"markdown":{"success":true,"data":"free"}}`)
+	})
+	a.auth = &fakeVault{}
+	const input = "example.com\nexample.org\n"
+	a.in = strings.NewReader(input)
+	out, _ := invoke(t, a, 0, "scrape", "--stdin", "--jsonl", "--max-credits", "0")
+	if calls.Load() != 2 || strings.Count(out, "free") != 2 {
+		t.Fatal(out)
+	}
+	a.in = strings.NewReader(input)
+	invoke(t, a, 0, "scrape", "--stdin", "--dry-run", "--max-credits", "0")
+	a.auth.save("default", session{Source: "oauth", ClientID: a.clientID, Token: "fixture", Scope: "data:execute", Expires: a.now().Add(time.Hour)})
+	a.in = strings.NewReader(input)
+	invoke(t, a, 4, "scrape", "--stdin", "--max-credits", "1")
+	if calls.Load() != 2 {
+		t.Fatal("exceeded the combined budget")
+	}
+}
+
+func TestBatchPageFailurePreservesCursor(t *testing.T) {
+	isolate(t)
+	t.Setenv("CONTEXT_DEV_API_KEY", "fixture")
+	for _, tc := range []struct {
+		name      string
+		interrupt bool
+		want      int
+	}{
+		{"service unavailable", false, 1}, {"interrupt", true, 130},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var calls atomic.Int32
+			a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+				switch calls.Add(1) {
+				case 1:
+					fmt.Fprint(w, `{"data":[{"id":"done"}],"has_more":true,"next_cursor":"7:28"}`)
+				case 2:
+					if r.URL.Query().Get("cursor") != "7:28" {
+						t.Error("unexpected cursor")
+					}
+					if tc.interrupt {
+						cancel()
+						<-r.Context().Done()
+						return
+					}
+					w.WriteHeader(http.StatusServiceUnavailable)
+					fmt.Fprint(w, `{"request_id":"req_failed"}`)
+				default:
+					t.Error("unexpected request")
+				}
+			})
+			var out, stderr bytes.Buffer
+			a.out = &out
+			a.stderr = &stderr
+			code := a.execute(ctx, []string{"batches", "results", "batch_1", "--all", "--jsonl"})
+			if code != tc.want || decode(t, out.String())["id"] != "done" {
+				t.Fatal(code, out.String(), stderr.String())
+			}
+			f := obj(decode(t, stderr.String())["error"])
+			if f["resume_cursor"] != "7:28" || f["next_command"] != "context-dev batches results batch_1 --wait --cursor 7:28 --all --jsonl" {
+				t.Fatal(f)
+			}
+			if !tc.interrupt && (f["request_id"] != "req_failed" || f["retryable"] != true) {
+				t.Fatal(f)
+			}
+		})
+	}
+}

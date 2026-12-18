@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -100,8 +101,29 @@ func (a *application) stream(ctx context.Context, w io.Writer, name string, para
 }
 
 // Log pages use numerical offsets. Monitor and batch feeds return opaque cursors.
-func (a *application) pages(ctx context.Context, name string, p object, ids []string, all bool, visit func(object) error) error {
+func (a *application) pages(ctx context.Context, name string, p object, ids []string, all bool, visit func(object) error) (err error) {
 	query := maps.Clone(p)
+	// Only advance after an entire page has been written. If interrupted
+	// mid-page, replay that page instead of skipping unfinished records.
+	if name == "batchResults" && all {
+		defer func() {
+			cursor := stringVal(query["cursor"])
+			if err == nil || !batchCursor.MatchString(cursor) {
+				return
+			}
+			var f *failure
+			if ctx.Err() != nil {
+				f = problem(130, "INTERRUPTED", "Download interrupted. Resume from the last complete page.")
+			} else if !errors.As(err, &f) {
+				f = problem(1, "ERROR", err.Error())
+			}
+			f.ResumeCursor = cursor
+			if f.NextCommand == "" {
+				f.NextCommand = a.resumeBatch(ids[0], query)
+			}
+			err = f
+		}()
+	}
 	seen := map[string]bool{stringVal(p["cursor"]): true}
 	for {
 		if ctx.Err() != nil {
@@ -128,7 +150,7 @@ func (a *application) pages(ctx context.Context, name string, p object, ids []st
 			query["page"] = page + 1
 		} else {
 			cursor := stringVal(data["next_cursor"])
-			if cursor == "" || seen[cursor] {
+			if cursor == "" || seen[cursor] || name == "batchResults" && !batchCursor.MatchString(cursor) {
 				return badResponse("next_cursor")
 			}
 			seen[cursor] = true
