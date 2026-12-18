@@ -363,3 +363,53 @@ func TestLegacyAndDiscovery(t *testing.T) {
 	a.in = io.NopCloser(strings.NewReader("example.com\nsecond.example.com"))
 	invoke(t, a, 2, "scrape", "-", "--dry-run")
 }
+
+func TestTruncatedExtractionWarning(t *testing.T) {
+	isolate(t)
+	t.Setenv("CONTEXT_DEV_API_KEY", "fixture")
+	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"json":{"requested":true,"success":true,"data":{"title":"Example"},"isTruncated":true}}`)
+	})
+	args := []string{"scrape", "example.com", "--schema", `{"type":"object","properties":{"title":{"type":"string"}}}`}
+	for _, mode := range []string{"--agent", "--json", "--jsonl"} {
+		out, stderr := invoke(t, a, 0, append(args, mode, "--select", "json.title")...)
+		line := decode(t, out)
+		var meta object
+		if mode == "--jsonl" {
+			meta = obj(decode(t, stderr)["meta"])
+		} else {
+			meta = obj(line["meta"])
+			line = obj(line["data"])
+		}
+		if meta["extraction_truncated"] != true || meta["truncated"] != false || line["json.title"] != "Example" {
+			t.Fatal(mode, meta, line)
+		}
+	}
+	out, stderr := invoke(t, a, 0, args...)
+	if decode(t, out)["title"] != "Example" || !strings.Contains(stderr, "values may be missing") || strings.Contains(stderr, "--max-chars") {
+		t.Fatal(out, stderr)
+	}
+	out, _ = invoke(t, a, 0, append(args, "--agent", "--max-chars", "2")...)
+	meta := obj(decode(t, out)["meta"])
+	if meta["truncated"] != true || meta["extraction_truncated"] != true {
+		t.Fatal(out)
+	}
+}
+
+func TestNullableUsageLimits(t *testing.T) {
+	isolate(t)
+	t.Setenv("CONTEXT_DEV_API_KEY", "fixture")
+	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"credits_remaining":0,"plan":{"name":"Custom","requests_per_minute":null,"concurrent_requests":null},"auto_topup":{"enabled":true,"monthly_budget_credits":null,"credits_used_this_period":0}}`)
+	})
+	out, _ := invoke(t, a, 0, "usage")
+	for _, value := range []string{"unlimited requests/min", "unlimited concurrent", "no monthly budget set", "0 credits remaining"} {
+		if !strings.Contains(out, value) || strings.Contains(out, "<nil>") {
+			t.Fatalf("expected %q in %s", value, out)
+		}
+	}
+	out, _ = invoke(t, a, 0, "usage", "--agent")
+	if obj(obj(decode(t, out)["data"])["plan"])["requests_per_minute"] != nil {
+		t.Fatal("lost null in machine output")
+	}
+}

@@ -163,14 +163,53 @@ func inspectFile(path string) ([]byte, fs.FileMode, bool, error) {
 	return b, stat.Mode().Perm(), true, e
 }
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+
+// A checkout can change between setup and undo, including replacing its
+// config directories with links. Repeat the check whenever we inspect a file.
+func (m entry) inspect() ([]byte, fs.FileMode, bool, error) {
+	if m.Scope != "user" && m.Scope != "" {
+		rel, err := filepath.Rel(m.Scope, m.Path)
+		if err != nil || !filepath.IsLocal(rel) || rel == "." {
+			return nil, 0, false, fmt.Errorf("invalid project config path")
+		}
+		for dir := filepath.Dir(m.Path); ; dir = filepath.Dir(dir) {
+			info, err := os.Lstat(dir)
+			if err == nil && info.Mode()&os.ModeSymlink != 0 {
+				return nil, 0, false, fmt.Errorf("refusing symlinked project directory %s", dir)
+			}
+			if dir == m.Scope {
+				break
+			}
+			if filepath.Dir(dir) == dir {
+				return nil, 0, false, fmt.Errorf("invalid project config path")
+			}
+		}
+	}
+	return inspectFile(m.Path)
+}
+
 func (a *application) integrationStatus() ([]object, error) {
+	return integrationStatusFor("", nil)
+}
+
+func integrationStatusFor(scope string, selected []string) ([]object, error) {
 	state, e := readState()
 	if e != nil {
 		return nil, e
 	}
 	result := []object{}
 	for _, m := range state {
-		b, _, present, e := inspectFile(m.Path)
+		if scope != "" && scope != m.Scope {
+			continue
+		}
+		owners := m.owners()
+		if len(selected) > 0 {
+			owners = slices.DeleteFunc(owners, func(name string) bool { return !slices.Contains(selected, name) })
+			if len(owners) == 0 {
+				continue
+			}
+		}
+		b, _, present, e := m.inspect()
 		status := "installed"
 		if e != nil {
 			status = "unreadable"
@@ -179,7 +218,7 @@ func (a *application) integrationStatus() ([]object, error) {
 		} else if current, err := edit(&m, b, false, true); err != nil || !bytes.Equal(current, b) {
 			status = "changed"
 		}
-		for _, client := range m.owners() {
+		for _, client := range owners {
 			result = append(result, object{"client": client, "kind": m.Kind, "path": m.Path, "state": status, "scope": m.Scope})
 		}
 	}
@@ -197,7 +236,7 @@ type change struct {
 }
 
 func (ch change) apply() error {
-	before, _, exists, e := inspectFile(ch.Path)
+	before, _, exists, e := ch.inspect()
 	if e != nil {
 		return e
 	}
@@ -216,7 +255,7 @@ func (ch change) apply() error {
 	return atomicWrite(ch.Path, ch.after, ch.mode)
 }
 func (ch change) rollback() error {
-	b, _, present, e := inspectFile(ch.Path)
+	b, _, present, e := ch.inspect()
 	if e != nil {
 		return e
 	}
@@ -275,7 +314,7 @@ func prepare(m manifest, targets []entry, undo bool) ([]change, error) {
 			}
 			item = old
 		}
-		b, mode, present, e := inspectFile(item.Path)
+		b, mode, present, e := item.inspect()
 		if e != nil {
 			return nil, e
 		}

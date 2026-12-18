@@ -185,12 +185,16 @@ func (a *application) login() *cobra.Command {
 	return c
 }
 
+func oauthUnavailable() error {
+	return problem(3, "OAUTH_UNCONFIGURED", "This build has no OAuth app ID. Use an official release or set CONTEXT_DEV_OAUTH_CLIENT_ID to a registered public client.")
+}
+
 func (a *application) signIn(ctx context.Context, noOpen, usage bool) error {
 	if a.opts.noInput || a.opts.anonymous || a.opts.json || a.opts.lines {
 		return invalid("Browser sign-in requires user interaction. Use CONTEXT_DEV_API_KEY in automation.")
 	}
 	if a.clientID == "" {
-		return problem(3, "OAUTH_UNCONFIGURED", "This build has no OAuth app ID. Use an official release or set CONTEXT_DEV_OAUTH_CLIENT_ID to a registered public client.")
+		return oauthUnavailable()
 	}
 	name := a.profile()
 	marker, e := statePath("profiles", name)

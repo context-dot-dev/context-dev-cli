@@ -214,6 +214,7 @@ func (a *application) root() *cobra.Command {
 		var walk func(*cobra.Command)
 		walk = func(cmd *cobra.Command) {
 			if cmd.Runnable() {
+				cmd.InitDefaultHelpFlag()
 				fmt.Fprintf(a.out, "%-48s %s\n", cmd.UseLine(), cmd.Short)
 			}
 			for _, sub := range cmd.Commands() {
@@ -267,9 +268,16 @@ func describe(c *cobra.Command) object {
 	flags := object{}
 	visit := func(f *pflag.Flag) {
 		if !f.Hidden {
-			flags[f.Name] = object{"type": f.Value.Type(), "default": f.DefValue, "description": f.Usage}
+			info := object{"type": f.Value.Type(), "default": f.DefValue, "description": f.Usage}
+			if f.Shorthand != "" {
+				info["shorthand"] = f.Shorthand
+			}
+			flags[f.Name] = info
 		}
 	}
+	// Cobra otherwise initializes these only on the command being executed.
+	c.InitDefaultHelpFlag()
+	c.InitDefaultVersionFlag()
 	c.LocalFlags().VisitAll(visit)
 	c.InheritedFlags().VisitAll(visit)
 	children := []object{}
@@ -278,7 +286,11 @@ func describe(c *cobra.Command) object {
 			children = append(children, describe(sub))
 		}
 	}
-	return object{"command": c.CommandPath(), "usage": c.UseLine(), "description": c.Short, "examples": c.Example, "flags": flags, "commands": children}
+	return object{
+		"command": c.CommandPath(), "usage": c.UseLine(), "description": c.Short, "examples": c.Example,
+		"runnable": c.Runnable(), "supports_dry_run": c.Annotations["preview"] == "yes",
+		"data_command": c.Annotations["data"] == "yes", "flags": flags, "commands": children,
+	}
 }
 func (a *application) report(v any, human string) error {
 	if a.opts.json || a.opts.lines || a.opts.agent {

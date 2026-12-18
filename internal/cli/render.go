@@ -60,6 +60,11 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 				field = "parsed"
 			}
 			wrapper := obj(v[field])
+			if k == "json" && wrapper["isTruncated"] == true {
+				// The server read only part of the input. The CLI text
+				// budget is applied independently to the returned fields.
+				meta["extraction_truncated"] = true
+			}
 			if wrapper["success"] != true || wrapper["data"] == nil {
 				problems[k] = object{"code": wrapper["error_code"], "message": wrapper["message"]}
 				partial = true
@@ -149,7 +154,7 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 				return false, err
 			}
 		}
-		if partial || meta["truncated"] == true {
+		if partial || meta["truncated"] == true || meta["extraction_truncated"] == true {
 			if e := json.NewEncoder(a.stderr).Encode(object{"meta": meta}); e != nil {
 				return false, e
 			}
@@ -163,6 +168,9 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 	}
 	if meta["truncated"] == true {
 		fmt.Fprintln(a.stderr, "Text truncated by --max-chars.")
+	}
+	if meta["extraction_truncated"] == true {
+		fmt.Fprintln(a.stderr, "JSON extraction read only part of the page. Some values may be missing.")
 	}
 	if a.opts.selectFields != "" {
 		return partial, pretty(w, data)
@@ -267,7 +275,17 @@ func pretty(w io.Writer, value any) error {
 func printUsage(w io.Writer, v object) error {
 	var b strings.Builder
 	if plan := obj(v["plan"]); plan != nil {
-		fmt.Fprintf(&b, "%v plan · %v requests/min · %v concurrent\n", plan["name"], plan["requests_per_minute"], plan["concurrent_requests"])
+		limit := func(key string) string {
+			value, ok := plan[key]
+			if !ok {
+				return "unknown"
+			}
+			if value == nil {
+				return "unlimited"
+			}
+			return fmt.Sprint(value)
+		}
+		fmt.Fprintf(&b, "%v plan · %s requests/min · %s concurrent\n", plan["name"], limit("requests_per_minute"), limit("concurrent_requests"))
 	}
 	fmt.Fprintf(&b, "%v credits remaining\n", v["credits_remaining"])
 	if p := obj(v["period"]); p != nil {
@@ -277,10 +295,12 @@ func printUsage(w io.Writer, v object) error {
 		fmt.Fprintf(&b, "Next refill  %v credits on %v\n", r["credits"], r["at"])
 	}
 	if t := obj(v["auto_topup"]); t != nil {
-		if t["enabled"] == true {
-			fmt.Fprintf(&b, "Automatic top-up on · monthly budget %v credits\n", t["monthly_budget_credits"])
-		} else {
+		if t["enabled"] != true {
 			fmt.Fprintln(&b, "Automatic top-up off")
+		} else if budget := t["monthly_budget_credits"]; budget != nil {
+			fmt.Fprintf(&b, "Automatic top-up on · monthly budget %v credits\n", budget)
+		} else {
+			fmt.Fprintln(&b, "Automatic top-up on · no monthly budget set")
 		}
 	}
 	if url := stringVal(v["plans_url"]); url != "" {

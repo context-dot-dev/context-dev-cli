@@ -57,8 +57,15 @@ func (a *application) setup(init bool) *cobra.Command {
 		}
 		c.AddCommand(child)
 	}
-	c.AddCommand(command("status", "Inspect managed integrations without making changes", 0, 0, func(_ *cobra.Command, _ []string) error {
-		state, e := a.integrationStatus()
+	c.AddCommand(command("status", "Inspect managed integrations without making changes", 0, 0, func(c *cobra.Command, _ []string) error {
+		_, scope, e := setupScope(flags)
+		if e != nil {
+			return e
+		}
+		if !c.Flags().Changed("scope") {
+			scope = "" // By default show all managed projects as well as personal integrations.
+		}
+		state, e := integrationStatusFor(scope, flags.clients)
 		if e != nil {
 			return e
 		}
@@ -77,6 +84,34 @@ func stateSummary(state []object) string {
 	return strings.Join(lines, "\n")
 }
 
+func setupScope(flags setupFlags) (string, string, error) {
+	user, err := os.UserHomeDir()
+	if err != nil {
+		return "", "", err
+	}
+	if flags.all && len(flags.clients) > 0 {
+		return "", "", invalid("Choose --client or --all")
+	}
+	known := clients(user, false)
+	for _, key := range flags.clients {
+		if !slices.ContainsFunc(known, func(c client) bool { return c.name == key }) {
+			return "", "", invalid("Unknown client %q. See context-dev setup --help", key)
+		}
+	}
+	if flags.scope == "user" {
+		return user, "user", nil
+	}
+	if flags.scope != "project" {
+		return "", "", invalid("--scope must be user or project")
+	}
+	base, err := os.Getwd()
+	if err != nil {
+		return "", "", err
+	}
+	scope, err := filepath.EvalSymlinks(base)
+	return user, scope, err
+}
+
 func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, error) {
 	if flags.installOnly {
 		if flags.skipInstall || flags.all || len(flags.clients) > 0 || flags.withMCP || flags.scope != "user" {
@@ -84,26 +119,13 @@ func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, erro
 		}
 		return nil, nil, nil
 	}
-	user, err := os.UserHomeDir()
+	user, scope, err := setupScope(flags)
 	if err != nil {
 		return nil, nil, err
 	}
-	base, scope := user, "user"
-	if flags.scope == "project" {
-		base, err = os.Getwd()
-		if err != nil {
-			return nil, nil, err
-		}
-		base, err = filepath.EvalSymlinks(base)
-		if err != nil {
-			return nil, nil, err
-		}
-		scope = base
-	} else if flags.scope != "user" {
-		return nil, nil, invalid("--scope must be user or project")
-	}
-	if flags.all && len(flags.clients) > 0 {
-		return nil, nil, invalid("Choose --client or --all")
+	base := user
+	if scope != "user" {
+		base = scope
 	}
 	if flags.strict && (len(flags.clients) != 1 || scope != "user") {
 		return nil, nil, invalid("--strict requires one explicit user client, codex or claude-code")
@@ -115,11 +137,6 @@ func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, erro
 		return nil, nil, invalid("MCP registrations are user-scoped")
 	}
 	known := clients(user, false)
-	for _, key := range flags.clients {
-		if !slices.ContainsFunc(known, func(c client) bool { return c.name == key }) {
-			return nil, nil, invalid("Unknown client %q. See context-dev setup --help", key)
-		}
-	}
 	if kind == "undo" {
 		var result []entry
 		for _, item := range m {
@@ -178,18 +195,6 @@ func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, erro
 			add("strict", cl.strict)
 		}
 	}
-	for _, item := range result {
-		if scope != "user" {
-			for dir := filepath.Dir(item.Path); dir != base; dir = filepath.Dir(dir) {
-				if !strings.HasPrefix(dir, base+string(os.PathSeparator)) {
-					return nil, nil, fmt.Errorf("invalid project config path")
-				}
-				if info, e := os.Lstat(dir); e == nil && info.Mode()&os.ModeSymlink != 0 {
-					return nil, nil, fmt.Errorf("refusing symlinked project directory %s", dir)
-				}
-			}
-		}
-	}
 	if len(result) == 0 && kind != "init" {
 		return nil, nil, invalid("No compatible agents detected. Select one with --client. %s", strings.Join(notices, " "))
 	}
@@ -200,12 +205,20 @@ func (a *application) confirm(prompt string) bool {
 		return false
 	}
 	fmt.Fprint(a.stderr, prompt+" [y/N] ")
-	line, _ := bufio.NewReader(a.in).ReadString('\n')
+	reader := bufio.NewReader(a.in)
+	a.in = reader
+	line, _ := reader.ReadString('\n')
 	return strings.EqualFold(strings.TrimSpace(line), "y") || strings.EqualFold(strings.TrimSpace(line), "yes")
 }
 func (a *application) configure(ctx context.Context, kind string, flags setupFlags) error {
 	if flags.browser && (a.opts.noInput || a.opts.anonymous || a.opts.json || a.opts.lines) {
 		return invalid("--browser needs interactive sign-in")
+	}
+	if flags.browser && flags.offline {
+		return invalid("Choose either --browser or --offline")
+	}
+	if flags.browser && a.clientID == "" && !a.opts.dryRun {
+		return oauthUnavailable()
 	}
 	if flags.migrate && flags.scope != "user" {
 		return invalid("Migration is user scoped")
@@ -366,11 +379,23 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	}
 	if kind == "init" && !flags.installOnly {
 		result += "\nTry  context-dev scrape example.com"
-		if !flags.browser {
+		if !flags.browser && a.clientID != "" {
 			result += "\nConnect an account with  context-dev login"
 		}
 	}
-	return a.report(report, description+"\n\n"+result)
+	if err := a.report(report, description+"\n\n"+result); err != nil {
+		return err
+	}
+	// Keep the free first run usable if a user declines. Never launch a
+	// browser from an unattended installation or replace an existing login.
+	if kind == "init" && a.interactive && !flags.yes && !flags.browser && !flags.offline && !flags.installOnly &&
+		!a.opts.anonymous && a.clientID != "" && os.Getenv("CONTEXT_DEV_API_KEY") == "" {
+		marker, err := statePath("profiles", a.profile())
+		if err == nil && !exists(marker) && a.confirm("Sign in now in your browser for more indexes and formats?") {
+			return a.signIn(ctx, false, false)
+		}
+	}
+	return nil
 }
 
 func (a *application) chooseAgents(flags *setupFlags) (bool, error) {

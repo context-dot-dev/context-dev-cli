@@ -356,3 +356,70 @@ func TestSchemaMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectStatusFiltersAndDirectoryReplacement(t *testing.T) {
+	isolate(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	a := testApp(t, nil)
+	invoke(t, a, 0, "setup", "--client", "codex", "--yes")
+	invoke(t, a, 0, "setup", "--scope", "project", "--client", "codex,pi", "--yes")
+	invoke(t, a, 2, "setup", "status", "--client", "missing")
+	invoke(t, a, 2, "setup", "status", "--scope", "unknown")
+	invoke(t, a, 2, "setup", "status", "--all", "--client", "codex")
+	for _, scope := range []string{"user", "project"} {
+		out, _ := invoke(t, a, 0, "setup", "status", "--client", "codex", "--scope", scope, "--agent")
+		var result []object
+		if json.Unmarshal([]byte(out), &result) != nil || len(result) != 2 {
+			t.Fatal(out)
+		}
+		for _, item := range result {
+			if item["client"] != "codex" || (item["scope"] == "user") != (scope == "user") {
+				t.Fatal(out)
+			}
+		}
+	}
+	dir := filepath.Join(project, ".agents")
+	moved := filepath.Join(t.TempDir(), "other")
+	if e := os.Rename(dir, moved); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Symlink(moved, dir); e != nil {
+		t.Skip("symlinks unavailable", e)
+	}
+	out, _ := invoke(t, a, 0, "setup", "status", "--client", "codex", "--scope", "project")
+	if !strings.Contains(out, "unreadable") {
+		t.Fatal("status followed project symlink", out)
+	}
+	invoke(t, a, 1, "setup", "undo", "--scope", "project", "--client", "codex", "--yes")
+	if !exists(filepath.Join(moved, "skills", "context-web", "SKILL.md")) {
+		t.Fatal("undo followed project symlink")
+	}
+}
+
+func TestSchemaMatchesRunnableHelp(t *testing.T) {
+	isolate(t)
+	a := testApp(t, nil)
+	help, _ := invoke(t, a, 0, "help", "--all")
+	raw, _ := invoke(t, a, 0, "schema")
+	root := decode(t, raw)
+	var lines []string
+	var walk func(object)
+	walk = func(c object) {
+		if c["runnable"] == true {
+			lines = append(lines, fmt.Sprintf("%-48s %s\n", c["usage"], c["description"]))
+		}
+		if c["command"] == "context-dev search" {
+			if c["data_command"] != true || c["supports_dry_run"] != true || obj(obj(c["flags"])["limit"])["shorthand"] != "n" {
+				t.Fatal("missing search capabilities")
+			}
+		}
+		for _, child := range c["commands"].([]any) {
+			walk(obj(child))
+		}
+	}
+	walk(root)
+	if strings.Join(lines, "") != help {
+		t.Fatal("schema and help disagree on runnable commands", strings.Join(lines, ""), help)
+	}
+}

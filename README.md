@@ -84,7 +84,7 @@ context-dev schema scrape
 context-dev help --all
 ```
 
-`--agent` returns bounded JSON without prompts. `--json` preserves full output. The envelope contains `version`, `data` and `meta`. Check `meta.partial`, `meta.truncated` and `meta.next_cursor`. JSONL emits one record per result. Diagnostics go to stderr. Exit 0 means success (including no matches), 1 runtime failure, 2 bad input, 3 login or permission failure, 4 quota or rate limit, 5 partial output, and 130 interruption.
+`--agent` returns bounded JSON without prompts. `--json` preserves full output. The envelope contains `version`, `data` and `meta`. Check `meta.partial`, `meta.truncated` (CLI text limit), `meta.extraction_truncated` (the API read only part of the page for JSON extraction) and `meta.next_cursor`. JSONL emits one record per result. Diagnostics go to stderr. Exit 0 means success (including no matches), 1 runtime failure, 2 bad input, 3 login or permission failure, 4 quota or rate limit, 5 partial output, and 130 interruption.
 
 Use `--params @request.json` for additional fields in a supported request. CLI flags take exclusive ownership of the fields they set. Use `--dry-run` to validate the request locally and check `anonymous_allowed` without loading credentials. Do not pass secrets in command arguments or URLs. Read [the CLI guide](https://docs.context.dev/install-cli) and the [v2 migration notes](docs/cli-design.md).
 

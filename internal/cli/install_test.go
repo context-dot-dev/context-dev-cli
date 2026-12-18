@@ -141,6 +141,45 @@ func TestLocalSetupWizard(t *testing.T) {
 	}
 }
 
+func TestSetupOffersOptionalLoginOnlyWhenInteractive(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || !strings.HasPrefix(r.Header.Get("User-Agent"), "ContextDev/CLI-Check ") {
+			t.Error("probe must be anonymous and distinguishable from real use")
+		}
+		switch r.URL.Path {
+		case "/v1/search":
+			io.WriteString(w, `{"results":[]}`)
+		case "/v1/web/scrape":
+			io.WriteString(w, `{"markdown":{"success":true,"data":"Hello"}}`)
+		default:
+			t.Error("unexpected login request", r.URL.Path)
+		}
+	})
+	a.interactive = true
+	a.openBrowser = func(string) error { t.Fatal("unexpected browser"); return nil }
+	a.clientID = ""
+	args := []string{"init", "--skip-install", "--client", "codex"}
+	invoke(t, a, 3, append(args, "--browser", "--yes")...)
+	invoke(t, a, 2, append(args, "--browser", "--offline")...)
+	if exists(filepath.Join(home, ".codex", "AGENTS.md")) {
+		t.Fatal("invalid login applied settings")
+	}
+	a.clientID = "test"
+	a.in = strings.NewReader("y\nn\n")
+	_, stderr := invoke(t, a, 0, args...)
+	if !strings.Contains(stderr, "Sign in now") || !exists(filepath.Join(home, ".codex", "AGENTS.md")) {
+		t.Fatal(stderr)
+	}
+	for _, flag := range []string{"--yes", "--anonymous", "--offline"} {
+		a.in = strings.NewReader("y\ny\n")
+		_, stderr := invoke(t, a, 0, append(args, flag)...)
+		if strings.Contains(stderr, "Sign in now") {
+			t.Error("offered sign-in with", flag)
+		}
+	}
+}
+
 func TestUpdateManagedInstructionsAndSettings(t *testing.T) {
 	m := entry{Kind: "rule", Block: "<!-- context-dev:start -->\nprevious text\n<!-- context-dev:end -->\n"}
 	updated, err := edit(&m, []byte("unrelated\n"+m.Block), false, true)
