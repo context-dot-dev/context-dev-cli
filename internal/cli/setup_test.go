@@ -123,7 +123,10 @@ func TestAntigravitySkill(t *testing.T) {
 		t.Fatal("undo left the standalone skill behind")
 	}
 	writeTestFile(t, path, string(skills.Web))
-	invoke(t, a, 1, "setup", "--client", "agy", "--yes")
+	_, msg := invoke(t, a, 1, "setup", "--client", "agy", "--yes")
+	if !strings.Contains(msg, "backup location outside the skill directory, then retry setup") || strings.Contains(msg, "another scope") {
+		t.Fatal(msg)
+	}
 	invoke(t, a, 0, "setup", "undo", "--client", "agy", "--yes")
 	if textFile(t, path) != string(skills.Web) {
 		t.Fatal("changed an unmanaged skill")

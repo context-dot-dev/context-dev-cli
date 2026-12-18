@@ -403,7 +403,10 @@ func prepare(m manifest, targets []entry, undo bool) ([]change, error) {
 func edit(item *entry, b []byte, undo, owned bool) ([]byte, error) {
 	switch item.Kind {
 	case "skill":
-		if owned && item.Hash != digest(b) || !owned && len(b) > 0 {
+		if !owned && len(b) > 0 {
+			return nil, fmt.Errorf("unmanaged skill already exists. Move SKILL.md to a backup location outside the skill directory, then retry setup")
+		}
+		if owned && item.Hash != digest(b) {
 			return nil, fmt.Errorf("skill already exists or was edited. Preserve it and choose another scope")
 		}
 		if undo {

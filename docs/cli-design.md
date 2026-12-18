@@ -68,7 +68,7 @@ Use `--dry-run` to preview an action before confirming it. Use `--yes` only for 
 
 For stronger routing with Hermes or OpenClaw, run `context-dev setup --scope project --client hermes` or `context-dev setup --scope project --client openclaw` in the active workspace. Review the diff before sharing it. Clients that read the same AGENTS.md share one block. Uninstalling one preference keeps the block until you undo the last client.
 
-Antigravity CLI supports personal setup only. Run `context-dev setup --client agy` to install a standalone copy at `~/.gemini/config/skills/context-web/SKILL.md`, independent of `GEMINI_CLI_HOME`. Setup refuses symlinked directories because Antigravity can list a linked skill but fail to read it.
+Antigravity CLI supports personal setup only. Run `context-dev setup --client agy` to install a standalone copy at `~/.gemini/config/skills/context-web/SKILL.md`, independent of `GEMINI_CLI_HOME`. If a manual copy blocks setup, move `SKILL.md` to a backup location outside the skill directory and retry. Setup refuses symlinked directories because Antigravity can list a linked skill but fail to read it.
 
 For Gemini CLI, try `context-dev init --client gemini --mcp --anonymous` to connect the local tools for basic web tasks. Approve search and scrape in your client. A shell policy can allow an explicitly supplied URL and block one returned by search. Respect that decision and review the policy before continuing.
 
