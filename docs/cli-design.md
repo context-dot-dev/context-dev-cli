@@ -44,12 +44,20 @@ Use `--dry-run` to preview an action before confirming it. Use `--yes` only for 
 
 ## Upgrade safely
 
-1. Run `which -a context-dev` (Windows: `Get-Command context-dev -All`) and inspect the active version. Keep v1 pinned in scripts that depend on its generated resource commands. There is no automatic rewrite of requests or redirects to unrelated endpoints.
-2. Try v2 with `npx -y @context-dot-dev/cli@latest help --all`. Preview parameters using `--dry-run`. Use a current SDK or the API for resources outside the command list.
-3. Replace `web search` with `search`, `people enrich` with `enrich`, and `web screenshot` with `scrape URL --format screenshot -o FILE`. Replace `--transform` with `--select` for simple fields or pipe `--json` into jq. The CLI does not accept keys on the command line.
-4. If you used **local** search, add `--online` for a single public query. Audit scripts for private queries before migrating. To enable online search for all v2 calls without changing agent settings, run `npx -y @context-dot-dev/cli@latest init --install-only --migrate`. Consent persists after uninstall.
-5. Uninstall older builds using their original package manager. The installer refuses to overwrite an unmanaged file. Run `init`, then `doctor` from the same terminal or client that will invoke the tool. Check PATH order and start a new agent session.
-6. To roll back, run `setup undo` for any project that opted in, then `uninstall` from the managed executable. Use `--purge` only to also revoke saved sessions. Reinstall your previous pinned version.
+1. Run `which -a context-dev` or, on Windows, `Get-Command context-dev -All`. Check the active version and pin v1 for scripts that still need its generated resource commands. There is no automatic rewrite of requests or redirects to unrelated endpoints.
+2. Check what owns the install path. Rename an older standalone Context.dev CLI as a backup. For package installs, uninstall with the original package manager. Leave unknown files alone. `--migrate` can replace a recognized legacy CLI link but cannot overwrite an unmanaged executable.
+3. Try v2 with `npx -y @context-dot-dev/cli@latest help --all`. Preview parameters using `--dry-run`. Use a current SDK or the API for resources outside the command list.
+4. Replace `web search` with `search`, `people enrich` with `enrich`, and `web screenshot` with `scrape URL --format screenshot -o FILE`. Replace `--transform` with `--select` for simple fields or pipe `--json` into jq. The CLI does not accept keys on the command line.
+5. For a [clean install](../README.md#install), use `init` without `--migrate`. If you used **local search**, add `--online` to send one public query to Context.dev. To migrate, audit scripts for private queries first, then preview the install without changing agent settings.
+
+   ```sh
+   npx -y @context-dot-dev/cli@latest init --install-only --migrate --dry-run
+   ```
+
+   Remove `--dry-run` and confirm to enable online search for all v2 calls, including scripts. Consent persists after uninstall.
+
+6. Check PATH order and run `doctor` from the terminal or client that will invoke the CLI. Start a new agent session.
+7. To roll back, run `setup undo` for any project that opted in, then `uninstall` from the managed executable. Use `--purge` only to also revoke saved sessions. Reinstall your previous pinned version.
 
 ## Agent adapters
 

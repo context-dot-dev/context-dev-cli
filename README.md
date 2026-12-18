@@ -36,12 +36,12 @@ Open `webhooks.md` in your editor. To read the page in your terminal, leave off 
 
 `--anonymous` ignores saved credentials, so you won't spend credits. You can search the web (up to 10 results without highlights) and read pages as Markdown or HTML within the [anonymous rate limits](https://docs.context.dev/keyless).
 
-- **npm reports `ENOVERSIONS`?** A minimum release age can exclude every version. Wait until one qualifies or, if your policy allows, use a [native installer](#without-nodejs) and replace `npx -y @context-dot-dev/cli@latest` with `context-dev`.
+- **npm reports `ENOVERSIONS`?** A minimum release age can exclude every version. Pin an eligible npm release when available or, if policy permits, use a [native installer](#without-nodejs) and run `context-dev` directly.
 - **Private local search warning?** `--anonymous` alone won't unblock search. Add `--online` to the search above to send just that public query to Context.dev. Audit scripts for private queries before [migrating to v2](docs/cli-design.md#upgrade-safely). Migration enables online search for all v2 calls, including scripts.
 
 ## Install
 
-The CLI runs on macOS, Linux, and Windows (x64 and ARM64). If you have Node.js 20+, run the installer once.
+The CLI runs on macOS, Linux, and Windows (x64 and ARM64). [Upgrading from v1?](docs/cli-design.md#upgrade-safely) For a clean install with Node.js 20+, run the installer once.
 
 ```sh
 npx -y @context-dot-dev/cli@latest init
@@ -51,7 +51,7 @@ npx -y @context-dot-dev/cli@latest init
 2. **Review the changes.** The `-y` above approves only the npm download. Confirm the setup plan and sign in if you'd like.
 3. **Check your install.** Run `context-dev version`. You can now use `context-dev` directly without Node.js or npm.
 
-**`init` refuses to replace an unmanaged file?** Check the path in the error. If the file is an older standalone Context.dev CLI, rename it as a backup before retrying `init`. For a package-managed install, use the original package manager to uninstall it first.
+**`init` refuses to replace an unmanaged file?** [Check what owns the file](docs/cli-design.md#upgrade-safely) before retrying. Leave unknown files alone.
 
 After the download, `init` installs the CLI and agent files locally without using your anonymous quota. To test an anonymous search and page read separately, run `context-dev doctor --live`.
 
