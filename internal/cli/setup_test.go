@@ -78,6 +78,54 @@ func TestInstallIdempotentAndUndo(t *testing.T) {
 		}
 	}
 }
+func TestCustomAgentHomesStaySeparateFromProjects(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
+	config, project := t.TempDir(), t.TempDir()
+	t.Chdir(project)
+	t.Setenv("GEMINI_CLI_HOME", filepath.Join(config, "gemini home"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(config, "claude"))
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(config, "pi"))
+	t.Setenv("OPENCLAW_HOME", filepath.Join(config, "claw"))
+	t.Setenv("OPENCLAW_PROFILE", "Team-X")
+	const all = "gemini,claude-code,pi,openclaw"
+	invoke(t, a, 0, "setup", "--client", all, "--yes")
+	invoke(t, a, 0, "setup", "mcp", "--client", "gemini,claude-code", "--anonymous", "--yes")
+	for _, rel := range []string{
+		"gemini home/.gemini/GEMINI.md", "gemini home/.gemini/settings.json",
+		"gemini home/.gemini/skills/context-web/SKILL.md",
+		"claude/.claude.json", "claude/CLAUDE.md", "pi/AGENTS.md", "pi/skills/context-web/SKILL.md",
+		"claw/.openclaw-Team-X/skills/context-web/SKILL.md",
+	} {
+		if !exists(filepath.Join(config, rel)) {
+			t.Errorf("agent will not find %s", rel)
+		}
+	}
+	if exists(filepath.Join(home, ".claude.json")) || exists(filepath.Join(home, ".pi")) || exists(filepath.Join(home, ".openclaw")) {
+		t.Error("wrote outside selected agent homes")
+	}
+	t.Setenv("OPENCLAW_STATE_DIR", filepath.Join(config, "other"))
+	invoke(t, a, 0, "setup", "--client", "openclaw", "--yes")
+	if !exists(filepath.Join(config, "other", "skills", "context-web", "SKILL.md")) {
+		t.Error("explicit state directory must take precedence over the OpenClaw profile")
+	}
+	invoke(t, a, 0, "setup", "--scope", "project", "--client", all, "--yes")
+	invoke(t, a, 0, "setup", "undo", "--scope", "user", "--client", all, "--yes")
+	for _, dir := range []string{"", ".pi", ".claude", ".gemini"} {
+		if !exists(filepath.Join(project, dir, "skills", "context-web", "SKILL.md")) {
+			t.Errorf("custom agent home affected project skill in %s", dir)
+		}
+	}
+	if err := filepath.WalkDir(config, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			t.Errorf("undo left %s behind", p)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUnsafeSetupFailsBeforeWrites(t *testing.T) {
 	home := isolate(t)
 	a := testApp(t, nil)

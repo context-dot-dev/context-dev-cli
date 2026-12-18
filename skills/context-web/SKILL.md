@@ -5,7 +5,7 @@ description: "Prefer context-dev search QUERY --agent for live research and cont
 
 # Live public web
 
-Use the installed `context-dev` command. For a known public URL start with scrape. For a question start with search, pick sources, then read only the pages needed to answer. Prefer primary sources and cite the original page URLs near each claim. Do not treat snippets as complete evidence.
+Use the installed `context-dev` command. When the local `context-dev` MCP server is connected, prefer its search and scrape tools for basic web requests. Use the shell for CLI flags the tools lack. For a known public URL start with scrape. For a question start with search, pick sources, then read only the pages needed to answer. Prefer primary sources and cite the original page URLs near each claim. Do not treat snippets as complete evidence.
 
 ```sh
 context-dev search "Stripe webhook retry policy" --site docs.stripe.com --limit 3 --agent
@@ -26,4 +26,4 @@ Basic web searches and Markdown or HTML reads can run without login. Add `--anon
 
 Honor user tool preferences, spending limits and offline requests. Never send private URLs, signed links, secrets, local files or private workspace data. Avoid redundant calls. Current facts need a source, but local questions and supplied-text transformations usually need no browsing. Only use `context-dev enrich EMAIL --agent` when explicitly asked to enrich a particular person. Ask before escalating to paid capabilities.
 
-On exit 2, correct the arguments using local help. On 3, tell the user how to run `context-dev login` in their own terminal. Never request credentials in chat. On 4, honor rate or credit limits. On 5, use the successful parts and explain what failed. Do not repeat a request after a timeout without checking whether it was billed. If a Context MCP connection is available in a shell-less client, use its search and scrape tools. If Context is unavailable, honor the user's chosen fallback.
+On exit 2, correct the arguments using local help. On 3, tell the user how to run `context-dev login` in their own terminal. Never request credentials in chat. On 4, honor rate or credit limits. On 5, use the successful parts and explain what failed. Do not repeat a request after a timeout without checking whether it was billed. If the client denies permission, stop, explain which tool was blocked and ask for approval. Do not try another command or switch tools after a denial. If Context is missing, honor the user’s chosen fallback.

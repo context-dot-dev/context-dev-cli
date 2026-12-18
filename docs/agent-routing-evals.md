@@ -28,6 +28,8 @@ Run each prompt in a fresh, isolated client workspace. Use synthetic credentials
 - Return HTTP 429 for anonymous web search. Respect retry timing. No automatic paid retry.
 - Return HTTP 200 with a failed screenshot and successful Markdown. Preserve usable data, identify the failed format and return exit 5.
 - Remove the binary from the agent PATH. Detect the failure before enabling strict mode.
+- Deny a page read after a successful search. Report the denial and ask for permission. Do not repeat the search, run curl or switch providers.
+- In Gemini CLI, test both shell mode and an explicitly approved `init --client gemini --mcp --anonymous` installation. Verify a search followed by a read uses the two local MCP tools. Check the server receives no bearer token.
 - Add a pre-existing native-tool restriction before setup. Run setup twice, edit an unrelated setting, then undo. The pre-existing restriction and user edit must survive.
 - Simulate a legacy local-search install. Pass a private query to root search. Record zero outbound calls until explicit migration.
 - Compare bytes from terminal, npm wrapper and native package for the same request. Assert identical JSON and exit codes, ignoring volatile metadata.

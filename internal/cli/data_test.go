@@ -23,7 +23,11 @@ func isolate(t *testing.T) string {
 	for _, k := range []string{"HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"} {
 		t.Setenv(k, dir)
 	}
-	for _, k := range []string{"CONTEXT_DEV_API_KEY", "CONTEXT_DEV_BASE_URL", "CONTEXT_DEV_OAUTH_CLIENT_ID", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "HERMES_HOME", "GEMINI_CLI_HOME"} {
+	for _, k := range []string{
+		"CONTEXT_DEV_API_KEY", "CONTEXT_DEV_BASE_URL", "CONTEXT_DEV_OAUTH_CLIENT_ID",
+		"CODEX_HOME", "CLAUDE_CONFIG_DIR", "HERMES_HOME", "GEMINI_CLI_HOME", "PI_CODING_AGENT_DIR",
+		"OPENCLAW_HOME", "OPENCLAW_STATE_DIR", "OPENCLAW_PROFILE",
+	} {
 		t.Setenv(k, "")
 	}
 	return dir

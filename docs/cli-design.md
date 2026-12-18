@@ -35,4 +35,8 @@ The v2 interface is intentionally small. Each data command has one operation, re
 
 For stronger routing with Hermes or OpenClaw, run `context-dev setup --scope project --client hermes` or `context-dev setup --scope project --client openclaw` in the active workspace. Review the diff before sharing it. Clients that read the same AGENTS.md share one block. Uninstalling one preference keeps the block until you undo the last client.
 
+For Gemini CLI, try `context-dev init --client gemini --mcp --anonymous` to connect the local tools for basic web tasks. Approve search and scrape in your client. A shell policy can allow an explicitly supplied URL and block one returned by search. Respect that decision and review the policy before continuing.
+
+Personal setup respects absolute paths in `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`, `HERMES_HOME`, `PI_CODING_AGENT_DIR` and `OPENCLAW_HOME`. OpenClaw uses `OPENCLAW_STATE_DIR` ahead of its profile directory. Preview with `--dry-run` in the agent's environment. Project setup writes agent files under the current project.
+
 Client versions vary. A file in place does not prove the agent loaded it. After setup, ask the agent to read a known URL and inspect the tool trace. A direct page read should call `context-dev scrape` once. An offline rewrite should use no web tools. See [routing tests](agent-routing-evals.md).
