@@ -15,6 +15,7 @@ permissions:
 concurrency:
   group: cli-release
   cancel-in-progress: false
+  queue: max
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
@@ -34,14 +35,8 @@ jobs:
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -o pipefail
-          [[ "$TAG" =~ ^v2\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
-          tag_object=$(git rev-parse "refs/tags/$TAG^{tag}")
-          gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" |
-            jq -e --arg tag "$TAG" --arg sha "$GITHUB_SHA" \
-              '.tag == $tag and .verification.verified == true and .object.type == "commit" and .object.sha == $sha'
-          echo "tag-object=$tag_object" >> "$GITHUB_OUTPUT"
+          CLI_RELEASE_SIGNER: ${{ vars.CLI_RELEASE_SIGNER }}
+        run: bash scripts/verify-release-tag
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

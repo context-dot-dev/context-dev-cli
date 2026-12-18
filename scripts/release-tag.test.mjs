@@ -24,12 +24,21 @@ function dispatch(env) {
         *) echo "Unexpected gh invocation" >&2; return 1;;
       esac
     }
+    git() {
+      case "$*" in
+        "rev-parse HEAD") echo "$CHECKOUT";;
+        "rev-parse refs/tags/$TAG^{tag}") echo "$LOCAL_TAG";;
+        *) echo "Unexpected git invocation" >&2; return 1;;
+      esac
+    }
+    export -f gh git
   `;
   const tag = env.TAG ?? 'v2.1.0';
   return spawnSync('bash', ['-euo', 'pipefail', '-c', mock + script], {
     encoding: 'utf8',
     env: {
       PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_SHA: main, TAG: tag, OBJECT: object,
+      LOCAL_TAG:object, CHECKOUT:main, GITHUB_REF:'refs/tags/'+tag, GITHUB_OUTPUT:'/dev/null',
       REF: JSON.stringify({object: {type: 'tag', sha: object}}),
       MAIN: JSON.stringify({object: {type: 'commit', sha: main}}),
       ANNOTATION: JSON.stringify({tag, verification: {verified: true}, object: {type: 'commit', sha: main}}),
@@ -53,6 +62,8 @@ test('invalid, stale or unsigned tags cannot dispatch any workflow', () => {
   for (const env of [
     {TAG:'v2.1.0-rc.0'}, {TAG:'v2.01.0'}, {TAG:'v1.0.0'}, {TAG:'v2.1.0/other'},
     {GITHUB_SHA:'c'.repeat(40)}, {REF:JSON.stringify({object:{type:'commit',sha:main}})},
+    {GITHUB_REPOSITORY:'another/project'}, {LOCAL_TAG:main}, {CHECKOUT:object},
+    {GITHUB_REF:'refs/heads/main', GITHUB_SHA:object},
     {ANNOTATION:annotation({verification:{verified:false}})}, {ANNOTATION:annotation({tag:'v2.2.0'})},
     {ANNOTATION:annotation({object:{type:'tag',sha:main}})}, {MAIN:JSON.stringify({object:{type:'commit',sha:'d'.repeat(40)}})},
     {REF:'{}'}, {ANNOTATION:'{}'}

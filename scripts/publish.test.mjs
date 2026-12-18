@@ -81,7 +81,8 @@ function fixture(t, version='2.0.0-rc.1') {
   }
   state.lookup = name => registry.get(name) ?? null;
   state.delays = [];
-  state.publish = kind => publish(kind, env, {root, run, lookup:state.lookup, wait:async ms => { state.delays.push(ms); }});
+  state.run = run;
+  state.publish = kind => publish(kind, env, {root, run:state.run, lookup:state.lookup, wait:async ms => { state.delays.push(ms); }});
   state.all = async () => {
     await state.publish('github');
     await state.publish('npm');
@@ -139,8 +140,9 @@ test('never publish the launcher if a native package has not propagated', async 
   const f = fixture(t);
   f.lookup = () => null;
   await assert.rejects(f.all(), /not visible.*cli-darwin-arm64@2\.0\.0-rc\.1/);
-  assert.equal(f.delays.reduce((sum, ms) => sum + ms, 0), 600_000);
-  assert.equal(f.registry.size, 1);
+  assert.equal(f.delays.reduce((sum, ms) => sum + ms, 0), 6 * 600_000);
+  assert.equal(f.registry.size, 6);
+  assert(!f.registry.has('@context-dot-dev/cli'));
   f.lookup = name => f.registry.get(name) ?? null;
   await f.all();
   assert.equal(f.registry.size, 7);
@@ -168,6 +170,44 @@ test('a digest mismatch after a delayed response stops publication immediately',
     return {...f.registry.get(name), dist:{integrity:'sha512-wrong'}};
   };
   await assert.rejects(f.all(), /npm integrity mismatch/);
-  assert.equal(f.delays.length, 1);
-  assert.equal(f.registry.size, 1);
+  assert.equal(f.delays.length, 6);
+  assert.equal(f.registry.size, 6);
+  assert(!f.registry.has('@context-dot-dev/cli'));
+});
+
+test('all six native uploads can be in flight and the launcher waits for the last digest', async t => {
+  const f = fixture(t, '2.1.1');
+  const run = f.run;
+  const pending = [];
+  f.run = (tool, ...args) => {
+    if (tool !== 'npm' || args[1].endsWith('cli-2.1.1.tgz')) return run(tool, ...args);
+    return new Promise(resolve => pending.push(() => resolve(run(tool, ...args))));
+  };
+  const result = f.all();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pending.length, 6);
+  for (const complete of pending.slice(1).reverse()) complete();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.registry.size, 5);
+  assert(!f.registry.has('@context-dot-dev/cli'));
+  pending[0]();
+  await result;
+  assert.equal(f.registry.size, 7);
+});
+
+test('a partial parallel failure drains the other uploads and retries only missing packages', async t => {
+  const f = fixture(t);
+  const run = f.run;
+  f.run = (tool, ...args) => {
+    if (tool !== 'npm') return run(tool, ...args);
+    if (args[1].includes('darwin-arm64')) return Promise.reject(Error('upload refused'));
+    return new Promise(resolve => setImmediate(() => resolve(run(tool, ...args))));
+  };
+  await assert.rejects(f.all(), /upload refused/);
+  assert.equal(f.registry.size, 5);
+  assert(!f.registry.has('@context-dot-dev/cli'));
+  f.run = run;
+  await f.all();
+  assert.equal(f.registry.size, 7);
+  assert.equal(f.writes, 24);
 });
