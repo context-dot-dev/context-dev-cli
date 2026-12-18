@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -51,7 +52,7 @@ func TestUpdateOnlyInstallsVerifiedBytes(t *testing.T) {
 	if downloads != 0 || exists(executable) {
 		t.Fatal("checking for updates had side effects")
 	}
-	invoke(t, a, 0, "init", "--install-only", "--offline", "--yes")
+	invoke(t, a, 0, "init", "--install-only", "--yes")
 	before := textFile(t, marker)
 	asset["browser_download_url"] = "https://example.com/other"
 	invoke(t, a, 1, "update", "--yes")
@@ -125,13 +126,13 @@ func TestLocalSetupWizard(t *testing.T) {
 	a := testApp(t, nil)
 	a.interactive = true
 	a.in = strings.NewReader("q\n")
-	invoke(t, a, 0, "init", "--offline")
+	invoke(t, a, 0, "init")
 	target, _ := nativePath()
 	if exists(target) {
 		t.Fatal("installed after cancel")
 	}
 	a.in = strings.NewReader("codex\ny\n")
-	invoke(t, a, 0, "init", "--offline")
+	invoke(t, a, 0, "init")
 	if !exists(target) || textFile(t, filepath.Join(home, ".claude", "CLAUDE.md")) != "Other" {
 		t.Fatal("selected agent ignored")
 	}
@@ -141,8 +142,54 @@ func TestLocalSetupWizard(t *testing.T) {
 	}
 }
 
-func TestSetupOffersOptionalLoginOnlyWhenInteractive(t *testing.T) {
+func TestRateLimitOnlyAffectsLiveChecks(t *testing.T) {
 	home := isolate(t)
+	target, _ := nativePath()
+	marker, _ := statePath("binary.sha256")
+	writeTestFile(t, target, "previous version")
+	writeTestFile(t, marker, digest([]byte("previous version")))
+	rule := filepath.Join(home, ".codex", "AGENTS.md")
+	writeTestFile(t, rule, "Personal instructions\n")
+	t.Setenv("PATH", filepath.Dir(target))
+	var requests atomic.Int32
+	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Retry-After", "29755")
+		w.WriteHeader(http.StatusTooManyRequests)
+		io.WriteString(w, `{"message":"Keyless limit reached."}`)
+	})
+	a.interactive = true
+	a.in = strings.NewReader("\ny\nn\n")
+	out, stderr := invoke(t, a, 0, "init")
+	if !strings.Contains(out, "Context.dev is installed.") || strings.Contains(out+stderr, "Verify with anonymous search") {
+		t.Fatal(out, stderr)
+	}
+	if strings.Count(out+stderr, "Update managed binary") != 1 {
+		t.Fatal("expected to see the plan once before confirmation", out, stderr)
+	}
+	if !onPath() || !strings.Contains(textFile(t, rule), routingRule) {
+		t.Fatal("expected a managed binary update and agent configuration")
+	}
+	out, stderr = invoke(t, a, 0, "init", "--client", "codex", "--yes", "--agent")
+	report := decode(t, out)
+	if report["applied"] != true || report["verified"] != nil || stderr != "" || requests.Load() != 0 {
+		t.Fatal("init should finish locally without claiming a live check", out, stderr, requests.Load())
+	}
+
+	_, stderr = invoke(t, a, 4, "doctor", "--live", "--agent")
+	if f := obj(decode(t, stderr)["error"]); f["code"] != "RATE_LIMITED" || f["retry_after"] != "29755" {
+		t.Fatal(stderr)
+	}
+	invoke(t, a, 4, "setup", "defaults", "--client", "codex", "--strict", "--confirm-strict")
+	if exists(filepath.Join(home, ".codex", "config.toml")) {
+		t.Fatal("restricted native tools despite failed verification")
+	}
+}
+
+func TestDoctorLiveChecksAnonymousSearchAndScrape(t *testing.T) {
+	isolate(t)
+	t.Setenv("CONTEXT_DEV_API_KEY", "never-send")
+	var searched, scraped atomic.Bool
 	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" || !strings.HasPrefix(r.Header.Get("User-Agent"), "ContextDev/CLI-Check ") {
 			t.Error("probe must be anonymous and distinguishable from real use")
@@ -153,19 +200,34 @@ func TestSetupOffersOptionalLoginOnlyWhenInteractive(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/v1/search":
+			searched.Store(true)
 			if payload["query"] != "Context.dev web search" {
-				t.Error("unexpected setup query")
+				t.Error("unexpected probe query")
 			}
 			io.WriteString(w, `{"results":[]}`)
 		case "/v1/web/scrape":
+			scraped.Store(true)
 			if payload["url"] != "https://docs.context.dev/introduction" {
-				t.Error("unexpected setup URL")
+				t.Error("unexpected probe URL")
 			}
 			io.WriteString(w, `{"markdown":{"success":true,"data":"Hello"}}`)
 		default:
-			t.Error("unexpected login request", r.URL.Path)
+			t.Error("unexpected probe request", r.URL.Path)
 		}
 	})
+	invoke(t, a, 0, "doctor")
+	if searched.Load() || scraped.Load() {
+		t.Fatal("doctor ran a live check without --live")
+	}
+	out, _ := invoke(t, a, 0, "doctor", "--live", "--agent")
+	if decode(t, out)["live"] != "passed" || !searched.Load() || !scraped.Load() {
+		t.Fatal(out)
+	}
+}
+
+func TestSetupOffersOptionalLoginOnlyWhenInteractive(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
 	a.interactive = true
 	a.openBrowser = func(string) error { t.Fatal("unexpected browser"); return nil }
 	a.clientID = ""
@@ -187,6 +249,28 @@ func TestSetupOffersOptionalLoginOnlyWhenInteractive(t *testing.T) {
 		if strings.Contains(stderr, "Sign in now") {
 			t.Error("offered sign-in with", flag)
 		}
+	}
+}
+
+func TestOptionalSignInDoesNotFailCompletedSetup(t *testing.T) {
+	isolate(t)
+	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/oauth-authorization-server" {
+			t.Error("unexpected request", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	a.auth = &fakeVault{}
+	a.interactive = true
+	a.in = strings.NewReader("y\ny\n")
+	out, stderr := invoke(t, a, 0, "init", "--client", "codex", "--profile", "work")
+	if !strings.Contains(out, "Applied 2 integration changes") || !strings.Contains(stderr, "context-dev login --profile work") {
+		t.Fatal(out, stderr)
+	}
+	// A required sign-in can fail, but the user should still see what was installed.
+	out, _ = invoke(t, a, 1, "init", "--client", "codex", "--browser", "--yes")
+	if !strings.Contains(out, "Context.dev is installed.") {
+		t.Fatal("missing installation result before browser sign-in", out)
 	}
 }
 

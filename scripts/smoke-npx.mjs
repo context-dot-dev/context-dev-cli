@@ -47,7 +47,7 @@ try{
  const {stdout}=await npx('search','two words & symbols','--agent','--dry-run');
  assert.equal(JSON.parse(stdout).params.query,'two words & symbols');
  await assert.rejects(npx('search','query','--bad-flag','--agent'),e=>e.code===2&&JSON.parse(e.stderr).error.code==='INVALID_INPUT');
- await npx('init','--client','codex,claude-code','--offline','--yes');
+ await npx('init','--client','codex,claude-code','--yes');
  const native=join(home,'.local','bin',process.platform==='win32'?'context-dev.exe':'context-dev');
  assert(existsSync(native));
  rmSync(cache,{recursive:true});
