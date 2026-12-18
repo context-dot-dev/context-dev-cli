@@ -12,6 +12,7 @@ function fixture(t, version='2.0.0-rc.1') {
   const env = {GITHUB_REPOSITORY:'context-dot-dev/context-dev-cli', GITHUB_SHA:'a'.repeat(40), TAG:'v'+version, VERIFIED_TAG:'b'.repeat(40)};
   const github = {tag_name:env.TAG, prerelease:version.includes('-'), draft:true, assets:[]};
   const registry = new Map();
+  const downloads = new Map();
   const state = {github, registry, env, tagObject:env.VERIFIED_TAG, calls:[], stop: -1, created:false, writes:0};
   const dir = join(root, version);
   const packages = new Map();
@@ -74,15 +75,23 @@ function fixture(t, version='2.0.0-rc.1') {
       if (name === '@context-dot-dev/cli') assert.equal(registry.size, 6);
       interrupt();
       const integrity = 'sha512-' + createHash('sha512').update(readFileSync(args[0])).digest('base64');
-      registry.set(name, {name, version, dist:{integrity}});
+      const tarball = 'https://registry.npmjs.org/' + name + '/-/' + name.split('/')[1] + '-' + version + '.tgz';
+      registry.set(name, {name, version, dist:{integrity,tarball}});
+      downloads.set(tarball, readFileSync(args[0]));
       return '';
     }
     assert.fail('Unexpected command '+tool+' '+action);
   }
   state.lookup = name => registry.get(name) ?? null;
+  state.download = (url, options) => {
+    assert.ok(downloads.has(url), url);
+    assert.equal(options.redirect, 'error');
+    return new Response(downloads.get(url));
+  };
   state.delays = [];
   state.run = run;
-  state.publish = kind => publish(kind, env, {root, run:state.run, lookup:state.lookup, wait:async ms => { state.delays.push(ms); }});
+  state.publish = kind => publish(kind, env, {root, run:state.run, lookup:state.lookup,
+    download:state.download, wait:async ms => { state.delays.push(ms); }});
   state.all = async () => {
     await state.publish('github');
     await state.publish('npm');
@@ -160,6 +169,64 @@ test('a slow npm scan waits for the verified native version before publishing th
   };
   await f.all();
   assert.equal(f.registry.size, 7);
+  assert.equal(f.writes, 24);
+});
+
+test('metadata can precede the download, including on a retry with immutable native versions', async t => {
+  const f = fixture(t, '2.1.1');
+  const download = f.download;
+  const slow = '@context-dot-dev/cli-linux-arm64';
+  const launcher = '@context-dot-dev/cli';
+  let status = 404;
+  f.download = (url, options) => {
+    if (url === f.registry.get(slow)?.dist.tarball && status) {
+      assert(!f.registry.has(launcher));
+      return new Response(null, {status});
+    }
+    return download(url, options);
+  };
+  await assert.rejects(f.all(), /not downloadable.*cli-linux-arm64/);
+  assert.equal(f.registry.size, 6);
+  assert.equal(f.delays.reduce((a,b) => a+b, 0), 600_000);
+  // Existing versions must also be downloadable before the launcher ships.
+  status = 503;
+  await assert.rejects(f.all(), /not downloadable.*cli-linux-arm64/);
+  assert.equal(f.writes, 23);
+  assert(!f.registry.has(launcher));
+  status = 0;
+  await f.all();
+  assert.equal(f.writes, 24);
+  assert(f.registry.has(launcher));
+});
+
+test('reject wrong bytes and unexpected tarball URLs even with correct metadata hashes', async t => {
+  const f = fixture(t);
+  const download = f.download;
+  const target = '@context-dot-dev/cli-win32-x64';
+  f.download = async (url, options) => {
+    const response = download(url, options);
+    if (url !== f.registry.get(target)?.dist.tarball) return response;
+    const data = new Uint8Array(await response.arrayBuffer());
+    data[0] ^= 1;
+    return new Response(data);
+  };
+  await assert.rejects(f.all(), /npm tarball integrity mismatch.*win32-x64/);
+  assert(!f.registry.has('@context-dot-dev/cli'));
+  f.registry.get(target).dist.tarball = 'https://example.invalid/untrusted.tgz';
+  f.download = () => assert.fail('no requests before metadata checks complete');
+  await assert.rejects(f.all(), /Unexpected npm tarball URL/);
+  assert.equal(f.writes, 23);
+});
+
+test('the launcher download must verify before reporting success without duplicate uploads', async t => {
+  const f = fixture(t);
+  const download = f.download;
+  const launcher = '@context-dot-dev/cli';
+  f.download = (url, options) => url === f.registry.get(launcher)?.dist.tarball
+    ? new Response('x'.repeat(512)) : download(url, options);
+  await assert.rejects(f.all(), /Oversized npm tarball/);
+  f.download = download;
+  await f.all();
   assert.equal(f.writes, 24);
 });
 

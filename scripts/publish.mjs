@@ -11,7 +11,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 const repo = 'context-dot-dev/context-dev-cli';
 const registry = 'https://registry.npmjs.org';
 // npm can accept an upload and return 404 for several minutes during processing.
-// Poll quickly for 30 seconds, then twice per minute for a total of ten minutes.
+// Allow up to ten minutes of polling delays per stage (metadata, then bytes).
 const propagationDelaysSeconds = [2, 4, 6, 8, 10, ...Array(19).fill(30)];
 function runCommand(tool, ...args) {
   if (tool === 'npm') return publishPackage(...args);
@@ -44,6 +44,28 @@ async function lookupPackage(name, version) {
   return res.json();
 }
 
+// A version can appear in registry metadata while npm pack still returns 404.
+// Only fetch the expected registry URL, and bound the read by the signed asset.
+async function verifyDownload(item, download) {
+  const res = await download(item.tarball, {redirect:'error', signal:AbortSignal.timeout(30000)});
+  if (res.status !== 200) {
+    await res.body?.cancel();
+    if (res.status === 404 || res.status === 429 || res.status >= 500) return false;
+    throw Error('npm download failed for ' + item.name + ' (HTTP ' + res.status + ')');
+  }
+  const hash = createHash('sha512');
+  let size = 0;
+  for await (const chunk of res.body) {
+    size += chunk.length;
+    if (size > item.size) throw Error('Oversized npm tarball for ' + item.name);
+    hash.update(chunk);
+  }
+  if (size !== item.size || 'sha512-' + hash.digest('base64') !== item.integrity) {
+    throw Error('npm tarball integrity mismatch for ' + item.name);
+  }
+  return true;
+}
+
 function filesFor(root, version) {
   const files = new Map();
   const packages = [];
@@ -59,7 +81,8 @@ function filesFor(root, version) {
     const file = name.substring(1).replace('/', '-') + '-' + version + '.tgz';
     const bytes = asset('npm', file);
     const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64');
-    packages.push({name, path:files.get(file).path, integrity});
+    const tarball = registry + '/' + name + '/-/' + name.split('/')[1] + '-' + version + '.tgz';
+    packages.push({name, path:files.get(file).path, integrity, tarball, size:bytes.length});
   }
   for (const name of ['checksums.txt', 'context-dev.rb', 'install.sh', 'install.ps1']) asset('release', name);
   for (const os of ['darwin','linux','win32']) {
@@ -74,7 +97,7 @@ function filesFor(root, version) {
   return {files, packages};
 }
 
-export async function publish(kind, env, {root='dist', run=runCommand, lookup=lookupPackage, wait=sleep}={}) {
+export async function publish(kind, env, {root='dist', run=runCommand, lookup=lookupPackage, download=fetch, wait=sleep}={}) {
   const {TAG: tag, VERIFIED_TAG: verified, GITHUB_SHA: sha} = env;
   if (!['github','npm'].includes(kind) || env.GITHUB_REPOSITORY !== repo ||
       !/^v2\.\d+\.\d+(-rc\.[1-9]\d*)?$/.test(tag) || !/^[0-9a-f]{40}$/.test(verified) || !/^[0-9a-f]{40}$/.test(sha)) {
@@ -132,27 +155,34 @@ export async function publish(kind, env, {root='dist', run=runCommand, lookup=lo
 
   // Check every immutable version before any write. Publish the launcher
   // only once every native package has propagated with the expected bytes.
-  async function present(item) {
+  async function registered(item) {
     const info = await lookup(item.name, version);
     if (info === null) return false;
     if (info.name !== item.name || info.version !== version || info.dist?.integrity !== item.integrity) {
       throw Error('npm integrity mismatch for ' + item.name + '@' + version);
     }
+    if (info.dist.tarball !== item.tarball) throw Error('Unexpected npm tarball URL for ' + item.name);
     return true;
   }
-  const existing = await Promise.all(packages.map(present));
-  async function publishMissing(item, index) {
-    if (existing[index]) return;
-    verifyTag();
-    await run('npm', 'publish', item.path, '--registry=' + registry, '--access', 'public', '--provenance',
-      '--ignore-scripts', '--tag', candidate ? 'next' : 'latest');
-    for (let attempt=0; !await present(item); attempt++) {
+  const existing = await Promise.all(packages.map(registered));
+  async function waitFor(item, state, ready) {
+    for (let attempt=0; !await ready(); attempt++) {
       if (attempt === propagationDelaysSeconds.length) {
-        throw Error('Package not visible yet for ' + item.name + '@' + version + '. Retry this release after propagation.');
+        throw Error('Package not ' + state + ' yet for ' + item.name + '@' + version + '. Retry this release after propagation.');
       }
-      if (attempt === 0) console.log('Waiting for npm to make ' + item.name + '@' + version + ' visible.');
+      if (attempt === 0) console.log('Waiting for npm to make ' + item.name + '@' + version + ' ' + state + '.');
       await wait(propagationDelaysSeconds[attempt] * 1000);
     }
+  }
+  async function publishMissing(item, index) {
+    if (!existing[index]) {
+      verifyTag();
+      await run('npm', 'publish', item.path, '--registry=' + registry, '--access', 'public', '--provenance',
+        '--ignore-scripts', '--tag', candidate ? 'next' : 'latest');
+      await waitFor(item, 'visible', () => registered(item));
+    }
+    // A missing tarball is never permission to republish an immutable version.
+    await waitFor(item, 'downloadable', () => verifyDownload(item, download));
   }
   // Keep the launcher on the previous version until every native package is
   // visible with the expected bytes. Drain outstanding uploads even on error.
