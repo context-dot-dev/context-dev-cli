@@ -9,6 +9,9 @@ import {setTimeout as sleep} from 'node:timers/promises';
 
 const repo = 'context-dot-dev/context-dev-cli';
 const registry = 'https://registry.npmjs.org';
+// npm can accept an upload and return 404 for several minutes during processing.
+// Poll quickly for 30 seconds, then twice per minute for a total of ten minutes.
+const propagationDelaysSeconds = [2, 4, 6, 8, 10, ...Array(19).fill(30)];
 const runCommand = (tool, ...args) => execFileSync(tool, args, {encoding:'utf8', stdio:['ignore','pipe','inherit']}).trim();
 
 async function lookupPackage(name, version) {
@@ -123,8 +126,11 @@ export async function publish(kind, env, {root='dist', run=runCommand, lookup=lo
     run('npm', 'publish', item.path, '--registry=' + registry, '--access', 'public', '--provenance',
       '--ignore-scripts', '--tag', candidate ? 'next' : 'latest');
     for (let attempt=0; !await present(item); attempt++) {
-      if (attempt === 5) throw Error('Package not visible yet. Retry this release after propagation.');
-      await wait(2000 * (attempt + 1));
+      if (attempt === propagationDelaysSeconds.length) {
+        throw Error('Package not visible yet for ' + item.name + '@' + version + '. Retry this release after propagation.');
+      }
+      if (attempt === 0) console.log('Waiting for npm to make ' + item.name + '@' + version + ' visible.');
+      await wait(propagationDelaysSeconds[attempt] * 1000);
     }
   }
 }
