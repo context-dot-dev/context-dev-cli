@@ -34,6 +34,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -o pipefail
           [[ "$TAG" =~ ^v2\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
           tag_object=$(git rev-parse "refs/tags/$TAG^{tag}")
           gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" |
@@ -56,6 +57,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli
+          overwrite: true
           path: |
             dist/*/release/*
             dist/*/npm/*.tgz
@@ -70,27 +72,31 @@ jobs:
       attestations: write
       artifact-metadata: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cli
+          path: dist
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
-            */release/*
-            */npm/*.tgz
+            dist/*/release/*
+            dist/*/npm/*.tgz
       - name: Release attested binaries
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           VERIFIED_TAG: ${{ needs.build.outputs.tag-object }}
-        run: |
-          test -n "$VERIFIED_TAG"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$VERIFIED_TAG"
-          extra=()
-          if [[ "$TAG" == *-rc.* ]]; then extra+=(--prerelease); fi
-          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${extra[@]}" "${TAG#v}"/release/* "${TAG#v}"/npm/*.tgz
+        run: node scripts/publish.mjs github
   npm:
-    needs: github
+    needs: [build, github]
     if: inputs.npm
     runs-on: ubuntu-latest
     environment: npm-production
@@ -98,20 +104,21 @@ jobs:
       id-token: write
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cli
+          path: dist
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
       - name: Publish native packages before the launcher
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-        run: |
-          cd "${TAG#v}/npm"
-          channel=latest
-          if [[ "$TAG" == *-rc.* ]]; then channel=next; fi
-          for file in context-dot-dev-cli-{darwin,linux,win32}-{arm64,x64}-*.tgz "context-dot-dev-cli-${TAG#v}.tgz"; do
-            npm publish "./$file" --access public --provenance --ignore-scripts --tag "$channel"
-          done
+          VERIFIED_TAG: ${{ needs.build.outputs.tag-object }}
+        run: node scripts/publish.mjs npm
