@@ -456,3 +456,23 @@ func TestNullableUsageLimits(t *testing.T) {
 		t.Fatal("lost null in machine output")
 	}
 }
+
+// JSON numbers from --params decode as float64 and must reach GET query
+// strings in plain decimal, not exponent notation.
+func TestQueryNumbersFromParams(t *testing.T) {
+	isolate(t)
+	t.Setenv("CONTEXT_DEV_API_KEY", "fake")
+	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/v1/web/urls" || q.Get("maxAgeMs") != "86400000" || q.Get("timeoutOpts[milliseconds]") != "30000" || q.Get("maxLinks") != "25" {
+			t.Errorf("unexpected query %s", r.URL.RawQuery)
+		}
+		fmt.Fprint(w, `{"urls":[{"url":"https://example.com/"}]}`)
+	})
+	invoke(t, a, 0, "map", "example.com", "--agent", "--params", `{"maxAgeMs":86400000,"timeoutOpts":{"milliseconds":30000}}`)
+	for v, want := range map[float64]string{1e6: "1000000", 1.5: "1.5", 0: "0", -2: "-2"} {
+		if got := queryValue(v); got != want {
+			t.Errorf("queryValue(%v) = %q, want %q", v, got, want)
+		}
+	}
+}

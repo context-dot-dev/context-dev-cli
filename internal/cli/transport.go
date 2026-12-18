@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -55,7 +56,7 @@ func queryString(p object) (string, error) {
 	for k, v := range p {
 		switch value := v.(type) {
 		case string, bool, int, int64, float64:
-			q.Set(k, fmt.Sprint(value))
+			q.Set(k, queryValue(value))
 		case []string, []any:
 			if k != "tags" && k != "policies" && k != "search_by" {
 				return "", invalid("Unsupported query list %q", k)
@@ -81,13 +82,22 @@ func queryString(p object) (string, error) {
 				if sub != "milliseconds" && sub != "behavior" {
 					return "", invalid("Unsupported timeout setting")
 				}
-				q.Set(k+"["+sub+"]", fmt.Sprint(n))
+				q.Set(k+"["+sub+"]", queryValue(n))
 			}
 		default:
 			return "", invalid("Unsupported query field %q", k)
 		}
 	}
 	return q.Encode(), nil
+}
+
+// JSON numbers from --params decode as float64. fmt.Sprint would send round
+// integers such as 86400000 as 8.64e+07, which an integer field rejects.
+func queryValue(v any) string {
+	if f, ok := v.(float64); ok {
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	return fmt.Sprint(v)
 }
 
 func schemaCommand(name string) string {

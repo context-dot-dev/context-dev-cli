@@ -87,6 +87,9 @@ func estimate(name string, p object) price {
 		}
 	case "crawl":
 		cost.credits = intField(p, "maxPages", 100)
+		if obj(p["pdf"])["ocr"] == true {
+			cost.unbounded = "OCR charges depend on recovered PDF pages."
+		}
 	case "enrich":
 		cost.credits = 20
 	case "scrape":

@@ -279,7 +279,7 @@ func TestWorkflowGuardrails(t *testing.T) {
 			t.Error(tc.cmd, err)
 		}
 	}
-	for _, cmd := range []string{"monitors create example.com --every 1h", "scrape example.com --params {\"sharedParams\":{\"parsers\":{\"pdf\":{\"ocr\":\"auto\"}}}}"} {
+	for _, cmd := range []string{"monitors create example.com --every 1h", "scrape example.com --params {\"sharedParams\":{\"parsers\":{\"pdf\":{\"ocr\":\"auto\"}}}}", "crawl example.com --ocr --max-pages 5", "crawl example.com --params {\"pdf\":{\"ocr\":true}}"} {
 		_, err := invoke(t, a, 4, append(strings.Fields(cmd), "--max-credits", "100", "--agent")...)
 		if !strings.Contains(err, "UNBOUNDED_COST") {
 			t.Fatal(err)
