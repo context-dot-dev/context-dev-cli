@@ -389,6 +389,93 @@ func TestUnsafeSetupFailsBeforeWrites(t *testing.T) {
 	}
 }
 
+func TestLinkedUserInstructions(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
+	profile := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", profile)
+	link := filepath.Join(profile, "CLAUDE.md")
+	target := filepath.Join(home, "shared.md")
+	writeTestFile(t, target, "Shared preferences")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("symlinks unavailable", err)
+	}
+
+	const retry = "context-dev setup skills --client claude-code"
+	const hint = "To install only the claude-code skill, run " + retry
+	for _, args := range [][]string{
+		{"setup", "--client", "claude-code", "--yes"},
+		{"init", "--client", "claude-code", "--skip-install", "--yes"},
+		{"setup", "defaults", "--client", "claude-code", "--dry-run"},
+		{"setup", "defaults", "--client", "claude-code", "--strict", "--confirm-strict"},
+	} {
+		_, stderr := invoke(t, a, 1, args...)
+		if !strings.Contains(stderr, link) || !strings.Contains(stderr, "symlink") ||
+			!strings.HasSuffix(strings.TrimSpace(stderr), "No changes applied. "+hint) {
+			t.Fatal(stderr)
+		}
+	}
+	_, stderr := invoke(t, a, 1, "init", "--client", "claude-code", "--mcp", "--yes", "--agent")
+	f := obj(decode(t, stderr)["error"])
+	const steps = "No changes applied. Use a terminal and confirm when prompted. If the v2 CLI isn't on PATH, run it with init --install-only or pass just --install-only to the installer script. " + hint
+	if _, ok := f["next_command"]; ok || !strings.HasSuffix(stringVal(f["message"]), steps) {
+		t.Fatal(stderr)
+	}
+	binary, _ := nativePath()
+	registry, _ := statePath("managed.json")
+	skill := filepath.Join(profile, "skills", "context-web", "SKILL.md")
+	for _, path := range []string{binary, registry, skill, filepath.Join(profile, ".claude.json"), filepath.Join(profile, "settings.json")} {
+		if exists(path) {
+			t.Fatalf("partial setup at %s", path)
+		}
+	}
+	invoke(t, a, 0, append(strings.Fields(retry)[1:], "--yes")...)
+	if dest, err := os.Readlink(link); err != nil || dest != target || textFile(t, target) != "Shared preferences" || !exists(skill) {
+		t.Fatal("expected only the profile skill to be installed", err)
+	}
+}
+
+func TestLinkedProjectInstructions(t *testing.T) {
+	isolate(t)
+	a := testApp(t, nil)
+	project := t.TempDir()
+	t.Chdir(project)
+	invoke(t, a, 0, "setup", "--client", "codex", "--scope", "project", "--yes")
+	registry, _ := statePath("managed.json")
+	before := textFile(t, registry)
+	link := filepath.Join(project, "AGENTS.md")
+	target := filepath.Join(t.TempDir(), "shared.md")
+	original := textFile(t, link)
+	if err := os.Rename(link, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("symlinks unavailable", err)
+	}
+
+	for _, command := range []string{"refresh", "undo"} {
+		_, stderr := invoke(t, a, 1, "setup", command, "--scope", "project", "--yes")
+		if !strings.Contains(stderr, "expected a regular file") || strings.Contains(stderr, "setup skills") {
+			t.Fatal(stderr)
+		}
+	}
+	_, stderr := invoke(t, a, 1, "setup", "--client", "claude-code,pi", "--scope", "project", "--yes", "--agent")
+	f := obj(decode(t, stderr)["error"])
+	retry := stringVal(f["next_command"])
+	if retry != "context-dev setup skills --client pi --scope project" ||
+		!strings.HasSuffix(stringVal(f["message"]), "No changes applied. To install only the pi skill, run "+retry) {
+		t.Fatal(stderr)
+	}
+	skill := filepath.Join(project, ".pi", "skills", "context-web", "SKILL.md")
+	if exists(skill) || exists(filepath.Join(project, "CLAUDE.md")) || textFile(t, registry) != before {
+		t.Fatal("partial project setup")
+	}
+	invoke(t, a, 0, append(strings.Fields(retry)[1:], "--yes")...)
+	if dest, err := os.Readlink(link); err != nil || dest != target || textFile(t, target) != original || !exists(skill) {
+		t.Fatal("expected only the project skill to be installed", err)
+	}
+}
+
 func TestSharedProjectInstructions(t *testing.T) {
 	isolate(t)
 	project := t.TempDir()

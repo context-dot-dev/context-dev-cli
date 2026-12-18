@@ -173,6 +173,15 @@ func atomicWrite(path string, b []byte, perm fs.FileMode) error {
 	return os.Rename(f.Name(), path)
 }
 
+type unsafeFileError struct {
+	path string
+	mode fs.FileMode
+}
+
+func (e *unsafeFileError) Error() string {
+	return fmt.Sprintf("expected a regular file up to 16 MiB at %s", e.path)
+}
+
 func inspectFile(path string) ([]byte, fs.FileMode, bool, error) {
 	stat, e := os.Lstat(path)
 	if errors.Is(e, fs.ErrNotExist) {
@@ -182,7 +191,7 @@ func inspectFile(path string) ([]byte, fs.FileMode, bool, error) {
 		return nil, 0, false, e
 	}
 	if !stat.Mode().IsRegular() || stat.Size() > 16<<20 {
-		return nil, 0, false, fmt.Errorf("expected a regular file up to 16 MiB at %s", path)
+		return nil, 0, false, &unsafeFileError{path, stat.Mode()}
 	}
 	b, e := os.ReadFile(path)
 	return b, stat.Mode().Perm(), true, e
