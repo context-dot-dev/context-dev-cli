@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -22,13 +21,20 @@ import (
 //go:embed contract.json
 var contract []byte
 
-type route struct{ method, path string }
+type route struct{ Method, Path string }
 
-// The checked-in spec supplies validation, never the destination of a credentialed request.
-var routes = map[string]route{
-	"search": {"POST", "/search"}, "scrape": {"POST", "/web/scrape"}, "enrich": {"POST", "/people/enrich"},
-	"usage": {"GET", "/org/usage"}, "history": {"GET", "/org/usage/history"},
-}
+// Both the client and the OpenAPI projector read this hand-maintained list.
+// A contract sync can change validation but never the destination of a token.
+//
+//go:embed routes.json
+var approvedRoutes []byte
+var routes = func() map[string]route {
+	var r map[string]route
+	if err := json.Unmarshal(approvedRoutes, &r); err != nil {
+		panic(err)
+	}
+	return r
+}()
 
 var validators = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
 	var doc object
@@ -81,7 +87,7 @@ func validate(name string, data object) error {
 				path = strings.Join(detail.InstanceLocation, ".")
 			}
 		}
-		return invalid("Invalid %s for %s. Check the flags or run context-dev schema %s.", path, name, strings.Replace(name, "history", "usage history", 1))
+		return invalid("Invalid %s for %s. Check the flags or run context-dev schema %s.", path, name, schemaCommand(name))
 	}
 	return nil
 }
@@ -189,80 +195,69 @@ func (a *application) input(arg string) (string, error) {
 func stringVal(v any) string { s, _ := v.(string); return s }
 func obj(v any) object       { m, _ := v.(object); return m }
 
-func (a *application) runData(ctx context.Context, name string, params object, urls bool) error {
-	if err := validate(name, params); err != nil {
+func (a *application) runData(ctx context.Context, name string, params object, urls bool, ids ...string) error {
+	r, err := bind(name, ids)
+	if err != nil {
 		return err
 	}
-	r := routes[name]
-	if r.method == "GET" {
-		for k, v := range params {
-			switch v.(type) {
-			case string, bool, float64:
-			default:
-				return invalid("Unsupported query field %q. Expected a string, number or boolean", k)
-			}
+	if err = validate(name, params); err != nil {
+		return err
+	}
+	if r.Method == "GET" {
+		if _, err = queryString(params); err != nil {
+			return err
 		}
+	}
+	cost := estimate(name, params)
+	if a.opts.anonymous && keyless(name, params) {
+		cost = price{}
 	}
 	if a.opts.dryRun {
-		return json.NewEncoder(a.out).Encode(object{"method": r.method, "path": r.path, "params": params, "anonymous_allowed": keyless(name, params)})
-	}
-	// Reserve a new path before billing. Never overwrite an existing file or symlink.
-	var file *os.File
-	if a.opts.output != "" && a.opts.output != "-" {
-		f, e := os.OpenFile(a.opts.output, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
-		if e != nil {
-			return e
+		preview := object{"method": r.Method, "path": r.Path, "params": redact(params), "anonymous_allowed": keyless(name, params)}
+		if scope := permission(name, params); scope != "" {
+			preview["scope"] = scope
 		}
-		file = f
-		original, err := file.Stat()
-		if err != nil {
-			file.Close()
+		if needsKey(name, params) {
+			preview["api_key_required"] = true
+		}
+		if a.opts.idempotencyKey != "" {
+			preview["headers"] = object{"Idempotency-Key": a.opts.idempotencyKey}
+		}
+		cost.preview(preview, a.opts)
+		return json.NewEncoder(a.out).Encode(preview)
+	}
+	if a.opts.budgetSet && !keyless(name, params) {
+		if err = cost.check(a.opts.maxCredits); err != nil {
 			return err
 		}
-		defer func() {
-			if file != nil {
-				file.Close()
-				if current, err := os.Lstat(a.opts.output); err == nil && os.SameFile(current, original) {
-					os.Remove(a.opts.output)
-				}
-			}
-		}()
 	}
-	result, err := a.request(ctx, name, params)
-	if err != nil {
-		return err
+	if needsConfirmation(name) && !a.opts.yes && !a.confirm(confirmation(name, params, cost, ids)) {
+		return invalid("Action not confirmed. Review --dry-run and pass --yes to proceed")
 	}
-	out := a.out
-	if file != nil {
-		out = file
-	}
-	partial, err := a.render(out, name, params, result, urls)
-	if err != nil {
-		return err
-	}
-	if file != nil && partial {
-		info, err := file.Stat()
+	return a.withOutput(func(w io.Writer) error {
+		if a.opts.follow || a.opts.wait || a.opts.all {
+			return a.stream(ctx, w, name, params, ids)
+		}
+		result, err := a.request(ctx, name, params, ids...)
 		if err != nil {
 			return err
 		}
-		if info.Size() == 0 {
+		if err = a.collectSecret(name, result); err != nil {
+			return err
+		}
+		partial, err := a.render(w, name, params, result, urls)
+		if err != nil {
+			return err
+		}
+		if partial {
 			return partialFailure(result)
 		}
-	}
-	if file != nil {
-		if err := file.Close(); err != nil {
-			return err
-		}
-		file = nil
-	}
-	if partial {
-		return partialFailure(result)
-	}
-	return nil
+		return nil
+	})
 }
 
 func partialFailure(result object) error {
-	return &failure{Status: 5, Code: "PARTIAL_RESULT", Message: "Some outputs failed. Check the per-format errors before retrying.", RequestID: stringVal(result["request_id"])}
+	return &failure{Status: 5, Code: "PARTIAL_RESULT", Message: "Some results are incomplete. Review the returned data and errors before retrying.", RequestID: stringVal(result["request_id"])}
 }
 
 func keyless(name string, p object) bool {
@@ -332,41 +327,64 @@ func onlyFields(params object, fields ...string) bool {
 	return true
 }
 
-func (a *application) request(ctx context.Context, name string, p object) (object, error) {
-	r, ok := routes[name]
-	if !ok {
-		return nil, invalid("Unknown operation")
+func (a *application) request(ctx context.Context, name string, p object, ids ...string) (object, error) {
+	r, err := bind(name, ids)
+	if err != nil {
+		return nil, err
 	}
 	if os.Getenv("CONTEXT_DEV_BASE_URL") != "" && strings.TrimRight(os.Getenv("CONTEXT_DEV_BASE_URL"), "/") != a.api {
 		return nil, invalid("A custom CONTEXT_DEV_BASE_URL is set. Unset it before using the public API.")
 	}
-	usage := name == "usage" || name == "history"
+	if needsKey(name, p) && (a.opts.anonymous || a.opts.profile != "" || strings.TrimSpace(os.Getenv("CONTEXT_DEV_API_KEY")) == "") {
+		return nil, keyRequired()
+	}
+	scope := permission(name, p)
 	cred, e := a.credential(ctx, false, "")
 	if e != nil {
 		var f *failure
-		if usage && errors.As(e, &f) && f.Code == "AUTH_REQUIRED" {
-			return nil, a.usageAuth(f.Code)
+		if scope != "" && errors.As(e, &f) && f.Code == "AUTH_REQUIRED" {
+			return nil, a.scopeError(f.Code, scope)
 		}
 		return nil, e
 	}
-	if cred.Token == "" && !keyless(name, p) {
-		if usage {
-			return nil, a.usageAuth("AUTH_REQUIRED")
-		}
-		if a.opts.anonymous {
-			return nil, problem(3, "AUTH_REQUIRED", "These options require an account. No request was sent. Remove --anonymous only if you intend to use account credits.")
-		}
-		return nil, signIn("These options require an account.")
-	}
-	if cred.Source == "oauth" && usage && !containsScope(cred.Scope, "logs:read") {
-		return nil, a.usageAuth("INSUFFICIENT_SCOPE")
-	}
 	for attempt := 0; attempt < 2; attempt++ {
+		if needsKey(name, p) && cred.Source != "environment" {
+			return nil, keyRequired()
+		}
+		if cred.Token == "" && !keyless(name, p) {
+			if scope == "" {
+				return nil, signIn("This operation requires an account.")
+			}
+			return nil, a.scopeError("AUTH_REQUIRED", scope)
+		}
+		if cred.Source == "oauth" && scope != "" && !hasAccess(cred.Scope, scope) {
+			return nil, a.scopeError("INSUFFICIENT_SCOPE", scope)
+		}
+		if cred.Token != "" && a.opts.budgetSet {
+			if err := estimate(name, p).check(a.opts.maxCredits); err != nil {
+				return nil, err
+			}
+		}
 		data, status, err := a.send(ctx, r, p, cred.Token)
+		if status == http.StatusConflict && name == "batchResults" {
+			var f *failure
+			if errors.As(err, &f) && f.Code == "BATCH_NOT_COMPLETED" {
+				f.NextCommand = a.resumeBatch(ids[0], p)
+				f.Retryable = true
+			}
+		}
+		if status == 403 && cred.Source == "oauth" {
+			var f *failure
+			if errors.As(err, &f) && f.RequiredPermission != "" && !hasAccess(cred.Scope, f.RequiredPermission) {
+				denied := a.scopeError(f.Code, f.RequiredPermission)
+				denied.RequestID = f.RequestID
+				return nil, denied
+			}
+		}
 		if status != 401 || cred.Source != "oauth" || attempt != 0 {
 			return data, err
 		}
-		// Only a rejected authentication can be retried. A timeout could already have billed the request.
+		// Only retry a rejected login. A timeout could already have billed the request.
 		cred, e = a.credential(ctx, true, cred.Token)
 		if e != nil {
 			return nil, e
@@ -377,44 +395,35 @@ func (a *application) request(ctx context.Context, name string, p object) (objec
 	}
 	return nil, signIn("Session expired.")
 }
-func (a *application) usageAuth(code string) error {
-	hint := "Run context-dev login --usage"
-	if a.opts.profile != "" {
-		hint += " --profile " + a.opts.profile
-	} else {
-		hint += " or use a scoped API key"
-	}
-	if a.opts.anonymous {
-		hint = "Remove --anonymous. " + hint
-	}
-	return problem(3, code, "Usage needs logs:read, which also grants access to request logs. "+hint+".")
-}
 
 func (a *application) send(ctx context.Context, r route, p object, token string) (object, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, a.opts.timeout)
 	defer cancel()
-	endpoint := a.api + r.path
+	endpoint := a.api + r.Path
 	var body io.Reader
-	if r.method == "GET" {
-		q := url.Values{}
-		for k, v := range p {
-			q.Set(k, fmt.Sprint(v))
+	if r.Method == "GET" {
+		q, e := queryString(p)
+		if e != nil {
+			return nil, 0, e
 		}
-		if len(q) > 0 {
-			endpoint += "?" + q.Encode()
+		if q != "" {
+			endpoint += "?" + q
 		}
-	} else {
+	} else if r.Method != "DELETE" && (len(p) > 0 || strings.HasSuffix(r.Path, "/retry")) {
 		raw, e := json.Marshal(p)
 		if e != nil {
 			return nil, 0, e
 		}
 		body = bytes.NewReader(raw)
 	}
-	req, e := http.NewRequestWithContext(ctx, r.method, endpoint, body)
+	req, e := http.NewRequestWithContext(ctx, r.Method, endpoint, body)
 	if e != nil {
 		return nil, 0, e
 	}
 	req.Header.Set("Accept", "application/json")
+	if a.opts.idempotencyKey != "" && r.Method == "POST" && (r.Path == "/batch/submit" || strings.HasSuffix(r.Path, "/retry")) {
+		req.Header.Set("Idempotency-Key", a.opts.idempotencyKey)
+	}
 	// Preserve the API's existing CLI attribution and exclude init/doctor from usage metrics.
 	client := "ContextDev/CLI "
 	if a.check {
@@ -457,6 +466,19 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 			f.Status = 3
 			f.Code = "INSUFFICIENT_SCOPE"
 			f.Message = "Access denied. Check permissions for this operation."
+			switch need := stringVal(v["required_permission"]); need {
+			case "monitors:read", "monitors:write", "batches:read", "batches:write", "data:execute", "logs:read":
+				f.RequiredPermission = need
+				f.NextCommand = "context-dev whoami"
+			}
+			if f.NextCommand == "" {
+				f.NextCommand = "context-dev whoami"
+			}
+		case 409:
+			if v["error_code"] == "BATCH_NOT_COMPLETED" {
+				f.Code = "BATCH_NOT_COMPLETED"
+				f.Message = "The batch is still running. Check progress or wait for the existing batch."
+			}
 		case 402:
 			f.Status = 4
 			f.Code = "CREDITS_EXHAUSTED"
@@ -465,7 +487,15 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 			f.Status = 4
 			f.Code = "RATE_LIMITED"
 			f.Retry = resp.Header.Get("Retry-After")
+			f.Retryable = true
 			f.Message = "Rate limit reached. Wait before retrying."
+		}
+		if status >= 500 && r.Method == "GET" {
+			f.Retryable = true
+		}
+		if status == 422 && v["error_code"] == "PROFILE_SESSION_EXPIRED" {
+			f.Code = "PROFILE_SESSION_EXPIRED"
+			f.NextCommand = "context-dev browser profiles"
 		}
 		if msg := stringVal(v["message"]); msg != "" && len(msg) <= 800 && (token == "" || !strings.Contains(msg, token)) {
 			f.Message += " " + clean(msg)

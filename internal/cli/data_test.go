@@ -105,19 +105,58 @@ func TestLocalPreviewsAndUsageParams(t *testing.T) {
 func TestOnlyApprovedOperations(t *testing.T) {
 	isolate(t)
 	api := obj(decode(t, string(contract))["operations"])
-	expected := map[string]string{"search": "POST /search", "scrape": "POST /web/scrape", "enrich": "POST /people/enrich", "usage": "GET /org/usage", "history": "GET /org/usage/history"}
+	expected := map[string]string{
+		"search":          "POST /search",
+		"scrape":          "POST /web/scrape",
+		"enrich":          "POST /people/enrich",
+		"usage":           "GET /org/usage",
+		"history":         "GET /org/usage/history",
+		"map":             "GET /web/urls",
+		"crawl":           "POST /web/crawl",
+		"answer":          "POST /web/answers",
+		"brand":           "POST /brand",
+		"batches":         "GET /batch/list",
+		"batchSubmit":     "POST /batch/submit",
+		"batchGet":        "GET /batch/{batch_id}",
+		"batchResults":    "GET /batch/{batch_id}/results",
+		"batchCancel":     "POST /batch/{batch_id}/cancel",
+		"batchDelete":     "DELETE /batch/{batch_id}",
+		"monitors":        "GET /monitors",
+		"monitorCreate":   "POST /monitors",
+		"monitorGet":      "GET /monitors/{monitor_id}",
+		"monitorUpdate":   "PATCH /monitors/{monitor_id}",
+		"monitorDelete":   "DELETE /monitors/{monitor_id}",
+		"monitorRun":      "POST /monitors/{monitor_id}/run",
+		"allRuns":         "GET /monitors/runs",
+		"monitorRuns":     "GET /monitors/{monitor_id}/runs",
+		"monitorRunGet":   "GET /monitors/{monitor_id}/runs/{run_id}",
+		"allChanges":      "GET /monitors/changes",
+		"monitorChanges":  "GET /monitors/{monitor_id}/changes",
+		"monitorChange":   "GET /monitors/changes/{change_id}",
+		"monitorUsage":    "GET /monitors/credit-usage",
+		"monitorLimits":   "GET /monitors/limits",
+		"monitorRotate":   "POST /monitors/{monitor_id}/webhook/rotate-secret",
+		"logs":            "GET /org/logs",
+		"logGet":          "GET /org/logs/{request_id}",
+		"webhooks":        "POST /webhooks/deliveries",
+		"webhookGet":      "GET /webhooks/deliveries/{delivery_id}",
+		"webhookAttempts": "GET /webhooks/deliveries/{delivery_id}/attempts",
+		"webhookRetry":    "POST /webhooks/deliveries/{delivery_id}/retry",
+		"profiles":        "GET /org/browser/profiles",
+		"feedback":        "POST /feedback",
+	}
 	if len(api) != len(expected) || len(routes) != len(expected) {
 		t.Fatal("unexpected operation count")
 	}
 	for name, want := range expected {
 		r := routes[name]
 		op := obj(api[name])
-		if r.method+" "+r.path != want || op["path"] != r.path || op["method"] != r.method {
+		if r.Method+" "+r.Path != want || op["path"] != r.Path || op["method"] != r.Method {
 			t.Fatalf("unexpected %s route", name)
 		}
 	}
 	a := testApp(t, nil)
-	for _, cmd := range []string{"web", "brand", "news", "scholar", "people", "company", "extract", "curl", "api", "batch", "parse", "crawl", "map", "monitors"} {
+	for _, cmd := range []string{"web", "news", "scholar", "people", "company", "extract", "curl", "api", "batch", "parse", "access-policies", "prefetch"} {
 		invoke(t, a, 2, cmd, "sample", "--agent")
 	}
 }

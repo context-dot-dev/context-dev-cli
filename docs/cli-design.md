@@ -1,6 +1,6 @@
 # Migrating to the Context.dev CLI v2
 
-The v2 interface is intentionally small. Each data command has one operation, regardless of the flags selected.
+Choose a command by the work you want to do. The CLI uses unified API operations for search, scrape and brand lookups.
 
 | Task | v2 example | HTTP operation |
 |---|---|---|
@@ -10,10 +10,42 @@ The v2 interface is intentionally small. Each data command has one operation, re
 | Resolve a work email | `context-dev enrich jane@example.com` | POST /people/enrich |
 | Account usage and history | `context-dev usage` and `context-dev usage history` | GET /org/usage and GET /org/usage/history |
 
+## Workflow reference
+
+These commands join the v2.0 commands in v2.1. Run `context-dev help --all` for the complete inventory, `context-dev COMMAND --help` for flags or `context-dev schema COMMAND [ACTION]` for the bundled API contract. For commands that take different numbers of IDs, the schema lists the variants.
+
+| Goal | Command after `context-dev` |
+|---|---|
+| Discover links | `map DOMAIN [--search TEXT] [--urls]` |
+| Read linked pages | `crawl URL [--max-pages 10] [--max-depth N]` |
+| Ask a question | `answer QUESTION [--mode fast\|ultra] [--site DOMAIN] [--template @example.json]` |
+| Retrieve logos, colors and fonts | `brand VALUE --by domain\|name\|email\|ticker\|url\|transaction` |
+| Submit URLs or a complete job | `batches submit FILE`, `batches submit -`, `batches submit --params @job.json` |
+| Manage jobs | `batches`, `batches get ID`, `batches results ID --wait --all --jsonl`, `batches cancel ID`, `batches delete ID` |
+| Schedule checks | `monitors create TARGET --type page\|sitemap\|search\|extract --every 6h` |
+| Manage checks | `monitors`, `monitors get ID`, `monitors update ID --status paused`, `monitors run ID`, `monitors delete ID` |
+| Inspect runs | `monitors runs [ID] [RUN_ID]`, `monitors limits`, `monitors usage --since 7d` |
+| Watch for changes | `monitors changes [ID] [--follow]`, `monitors change CHANGE_ID` |
+| Inspect requests | `logs --errors --since 1h`, `logs get REQUEST_ID` |
+| Diagnose delivery | `webhooks --type batch\|monitor`, `webhooks get ID`, `webhooks attempts ID` |
+| Repair delivery | `webhooks retry ID`, `monitors rotate-secret ID -o FILE` |
+| Reuse a website session | `browser profiles`, `scrape URL --browser-profile ID` |
+| Send an issue | `feedback NOTE --request-id UUID` or `feedback NOTE --url URL` |
+
+Use `--dry-run` to preview an action before confirming it. Use `--yes` only for an action you have approved. `webhooks retry --force` can repeat an already successful delivery. Monitor creation starts a baseline and schedules recurring charges. Use `--instructions` for semantic page changes and extract targets.
+
+### Streams and recovery
+
+- Pipe up to 500 public URLs, one per line, into `scrape --stdin`. It checks all inputs and the combined credit estimate first. Output defaults to JSONL. Each line identifies the URL, a result envelope or an error. A late interruption keeps completed records. Inspect partial results before resuming.
+- `batches submit` accepts up to 100,000 URLs. `batches results ID --wait` polls until the job finishes or `--timeout` elapses. Resume with the same ID. `--all` iterates pages and stops on a missing or repeated cursor. Page errors, failed jobs and cancelled jobs can return useful partial data with exit code 5.
+- `logs --follow` and `monitors changes --follow` show one recent page by default and check for new records every ten seconds. Specify `--since` to page through a historical window first. The overlap is one minute. For a durable history, query the API with a saved time range and deduplicate by ID.
+- Use `logs get REQUEST_ID --include-body` only when authorized to read retained inputs and responses. They can contain sensitive data even after common credentials have been redacted. Log bodies are hidden by default.
+- A CLI profile selects a Context.dev OAuth login. A browser profile identifies a saved login on an external site. Only use an authorized API key for the latter. Reuse is limited to an explicit HTTPS URL. Creation and password entry are unavailable.
+
 ## Upgrade safely
 
 1. Run `which -a context-dev` (Windows: `Get-Command context-dev -All`) and inspect the active version. Keep v1 pinned in scripts that depend on its generated resource commands. There is no automatic rewrite of requests or redirects to unrelated endpoints.
-2. Try v2 with `npx -y @context-dot-dev/cli@latest help --all`. Preview parameters using `--dry-run`. Use a current SDK or the API for resources outside the table.
+2. Try v2 with `npx -y @context-dot-dev/cli@latest help --all`. Preview parameters using `--dry-run`. Use a current SDK or the API for resources outside the command list.
 3. Replace `web search` with `search`, `people enrich` with `enrich`, and `web screenshot` with `scrape URL --format screenshot -o FILE`. Replace `--transform` with `--select` for simple fields or pipe `--json` into jq. The CLI does not accept keys on the command line.
 4. If a previous build searched a **local** index, review every script before permitting root search to go online. A detected local-search installation must explicitly opt in per request with `--online` or after the audit with `init --migrate`. Keep old local data and secrets separate. Do not forward private queries.
 5. Uninstall older builds using their original package manager. The installer refuses to overwrite an unmanaged file. Run `init`, then `doctor` from the same terminal or client that will invoke the tool. Check PATH order and start a new agent session.

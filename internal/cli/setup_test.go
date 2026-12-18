@@ -353,7 +353,7 @@ func TestMCPDiscoveryAndInputBoundary(t *testing.T) {
 	}
 	defer session.Close()
 	tools, e := session.ListTools(ctx, nil)
-	if e != nil || len(tools.Tools) != 3 {
+	if e != nil || len(tools.Tools) != 2 {
 		t.Fatal(e, tools)
 	}
 	for _, tool := range tools.Tools {
@@ -362,7 +362,6 @@ func TestMCPDiscoveryAndInputBoundary(t *testing.T) {
 			if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
 				t.Fatal("anonymous read missing a read-only hint", tool.Name)
 			}
-		case "enrich":
 		default:
 			t.Fatal(tool.Name)
 		}

@@ -11,6 +11,8 @@ test('new parameters flow into validation without modifying CLI source or allowi
   mkdirSync(join(root,'scripts'));
   mkdirSync(join(root,'internal/cli'),{recursive:true});
   const cliFile=join(root,'internal/cli/app.go');
+  const routes = {search:{method:'POST',path:'/search'}, usage:{method:'GET',path:'/org/usage'}};
+  writeFileSync(join(root,'internal/cli/routes.json'),JSON.stringify(routes));
   writeFileSync(cliFile,'independently maintained');
   const script=join(root,'scripts/sync-openapi.mjs');
   copyFileSync('scripts/sync-openapi.mjs',script);
@@ -21,7 +23,7 @@ test('new parameters flow into validation without modifying CLI source or allowi
   const body={content:{'application/json':{schema:{$ref:'#/components/schemas/Test'}}}};
   for(const path of ['/search','/web/scrape','/people/enrich','/org/usage','/org/usage/history','/brand']){
     const method=path.startsWith('/org')?'get':'post';
-    paths[path]={[method]:{requestBody:body,responses:{200:body}}};
+    paths[path]={[method]:{...(method==='post'?{requestBody:body}:{}),responses:{200:body}}};
   }
   const sync=()=>{
     writeFileSync(input,JSON.stringify({openapi:'3.1.0',paths,components:{schemas}}));
@@ -31,7 +33,7 @@ test('new parameters flow into validation without modifying CLI source or allowi
   const output=sync();
   assert.equal(output,sync());
   const result=JSON.parse(output);
-  assert.deepEqual(Object.keys(result.operations),['search','scrape','enrich','usage','history']);
+  assert.deepEqual(Object.keys(result.operations),['search','usage']);
   assert.deepEqual(result.components.schemas,{Test:schemas.Test});
   schemas.Test.properties.more={type:'integer',minimum:1};
   assert.notEqual(output,sync());
@@ -58,13 +60,14 @@ test('a contract-only PR enables new body and query fields in the compiled CLI',
   const {operations, components} = JSON.parse(before);
   const paths = {};
   const body = schema => ({content: {'application/json': {schema}}});
-  for (const {method, path, request, response} of Object.values(operations)) {
-    const op = {responses: {200: body(response)}};
-    if (method === 'POST') op.requestBody = body(request);
-    else op.parameters = Object.entries(request.properties).map(([name, schema]) => ({
-      name, in: 'query', schema, required: request.required.includes(name)
-    }));
-    paths[path] = {[method.toLowerCase()]: op};
+  const params = (spec, kind) => Object.entries(spec?.properties ?? {}).map(([name, schema]) => ({
+    name, in: kind, schema, required: spec.required.includes(name)
+  }));
+  for (const {method, path, request, response, path_params, headers} of Object.values(operations)) {
+    const op = {responses: {200: body(response)}, parameters: [...params(path_params,'path'), ...params(headers,'header')]};
+    if (method === 'GET') op.parameters.push(...params(request,'query'));
+    else if (method === 'POST' || method === 'PATCH') op.requestBody = body(request);
+    (paths[path] ??= {})[method.toLowerCase()] = op;
   }
   const sync = () => {
     writeFileSync(join(root, 'openapi.json'), JSON.stringify({openapi: '3.1.0', paths, components}));

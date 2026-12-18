@@ -21,7 +21,7 @@ type object = map[string]any
 
 type application struct {
 	in                             io.Reader
-	out, stderr                    io.Writer
+	out, stderr, secretOut         io.Writer
 	interactive, terminal          bool
 	check                          bool
 	version, api, issuer, clientID string
@@ -29,6 +29,7 @@ type application struct {
 	now                            func() time.Time
 	auth                           vault
 	openBrowser                    func(string) error
+	pollInterval                   time.Duration
 	opts                           options
 }
 type options struct {
@@ -36,6 +37,9 @@ type options struct {
 	max                                            int
 	selectFields, output, profile                  string
 	timeout                                        time.Duration
+	maxCredits                                     int
+	budgetSet, yes, includeBody, follow, wait, all bool
+	idempotencyKey, secretFile                     string
 }
 
 func newApp(version, clientID string) *application {
@@ -45,16 +49,19 @@ func newApp(version, clientID string) *application {
 	return &application{in: os.Stdin, out: os.Stdout, stderr: os.Stderr,
 		interactive: term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())), terminal: term.IsTerminal(int(os.Stdout.Fd())),
 		version: version, api: "https://api.context.dev/v1", issuer: "https://www.context.dev", clientID: clientID,
-		now: time.Now, auth: systemVault{}, openBrowser: openBrowser,
+		now: time.Now, auth: systemVault{}, openBrowser: openBrowser, pollInterval: 10 * time.Second,
 		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 type failure struct {
-	Status    int    `json:"-"`
-	Code      string `json:"code"`
-	Message   string `json:"message"`
-	RequestID string `json:"request_id,omitempty"`
-	Retry     string `json:"retry_after,omitempty"`
+	Status             int    `json:"-"`
+	Code               string `json:"code"`
+	Message            string `json:"message"`
+	RequestID          string `json:"request_id,omitempty"`
+	Retry              string `json:"retry_after,omitempty"`
+	Retryable          bool   `json:"retryable"`
+	NextCommand        string `json:"next_command,omitempty"`
+	RequiredPermission string `json:"required_permission,omitempty"`
 }
 
 func (e *failure) Error() string { return e.Message }
@@ -76,7 +83,7 @@ func (a *application) execute(ctx context.Context, args []string) int {
 	root.SetOut(a.out)
 	root.SetErr(a.stderr)
 	root.SetArgs(args)
-	_, err := root.ExecuteContextC(ctx)
+	cmd, err := root.ExecuteContextC(ctx)
 	if err == nil {
 		return 0
 	}
@@ -87,8 +94,30 @@ func (a *application) execute(ctx context.Context, args []string) int {
 			f.Status = 2
 			f.Code = "INVALID_INPUT"
 		}
-		if ctx.Err() != nil {
-			f = problem(130, "INTERRUPTED", "Operation interrupted")
+	}
+	if ctx.Err() != nil {
+		f = problem(130, "INTERRUPTED", "Operation interrupted")
+	}
+	if f.NextCommand == "" {
+		switch f.Code {
+		case "INVALID_INPUT":
+			if cmd != nil {
+				f.NextCommand = cmd.CommandPath() + " --help"
+			} else {
+				f.NextCommand = "context-dev help --all"
+			}
+		case "AUTH_REQUIRED", "OAUTH_REJECTED", "LOGIN_TIMEOUT", "LOGIN_DENIED":
+			if !a.opts.anonymous && (a.opts.profile != "" || os.Getenv("CONTEXT_DEV_API_KEY") == "") {
+				f.NextCommand = a.loginHint("")
+			} else {
+				f.NextCommand = "context-dev status"
+			}
+		case "CREDITS_EXHAUSTED":
+			f.NextCommand = "context-dev usage"
+		case "NETWORK_ERROR":
+			f.NextCommand = "context-dev doctor"
+		case "TIMEOUT":
+			f.NextCommand = "context-dev logs --since 1h"
 		}
 	}
 	if a.opts.json || a.opts.agent || a.opts.lines || machineFlag(args) {
@@ -100,6 +129,9 @@ func (a *application) execute(ctx context.Context, args []string) int {
 		}
 		if f.Retry != "" {
 			fmt.Fprintln(a.stderr, "Retry after", clean(f.Retry))
+		}
+		if f.NextCommand != "" && !strings.Contains(f.Message, f.NextCommand) {
+			fmt.Fprintln(a.stderr, "Next step", f.NextCommand)
 		}
 	}
 	return f.Status
@@ -127,9 +159,9 @@ func command(use, short string, min, max int, run func(*cobra.Command, []string)
 }
 
 func (a *application) root() *cobra.Command {
-	root := &cobra.Command{Use: "context-dev", Short: "Search the web, read pages and enrich contacts.",
-		Long:    "Search the web, read pages and enrich contacts.\nBasic web search and Markdown or HTML scraping work without an account.",
-		Example: "  context-dev search \"Stripe webhook retries\" --site docs.stripe.com\n  context-dev scrape example.com\n  context-dev init\n  context-dev login --usage",
+	root := &cobra.Command{Use: "context-dev", Short: "Search the web, read pages and track changes.",
+		Long:    "Search the web, read pages and track changes.\nBasic web search and Markdown or HTML scraping work without an account.",
+		Example: "  context-dev search \"Stripe webhook retries\" --site docs.stripe.com\n  context-dev scrape example.com\n  context-dev map docs.stripe.com --search webhooks\n  context-dev init",
 		Version: a.version, SilenceUsage: true, SilenceErrors: true}
 	root.SetVersionTemplate("context-dev {{.Version}}\n")
 	root.SetFlagErrorFunc(func(_ *cobra.Command, e error) error { return invalid("%s", e) })
@@ -142,11 +174,25 @@ func (a *application) root() *cobra.Command {
 	f.BoolVar(&o.anonymous, "anonymous", false, "Ignore credentials and use keyless access")
 	f.BoolVar(&o.dryRun, "dry-run", false, "Preview a data request or installation without applying it")
 	f.IntVar(&o.max, "max-chars", 0, "Maximum text characters per record (agent default 12000)")
+	f.IntVar(&o.maxCredits, "max-credits", 0, "Refuse data requests above this local credit estimate or without a known ceiling")
 	f.StringVar(&o.selectFields, "select", "", "Comma-separated fields in each data record")
 	f.StringVarP(&o.output, "output", "o", "", "Save data to a new file")
 	f.StringVar(&o.profile, "profile", "", "Named OAuth credential, overriding the environment key")
 	f.DurationVar(&o.timeout, "timeout", 125*time.Second, "HTTP deadline")
 	root.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
+		if c.Flags().Changed("idempotency-key") && (len(o.idempotencyKey) < 1 || len(o.idempotencyKey) > 200 || strings.IndexFunc(o.idempotencyKey, func(r rune) bool { return r < 33 || r > 126 }) >= 0) {
+			return invalid("--idempotency-key requires 1–200 visible ASCII characters")
+		}
+		o.budgetSet = c.Flags().Changed("max-credits")
+		if o.budgetSet && (o.maxCredits < 0 || c.Annotations["data"] != "yes" && c.Name() != "mcp") {
+			return invalid("--max-credits requires a non-negative integer and a data command or mcp")
+		}
+		if o.follow && o.json {
+			return invalid("Use --jsonl instead of --json for --follow")
+		}
+		if o.agent && (o.follow || o.all) {
+			o.lines = true
+		}
 		if o.agent {
 			o.noInput = true
 			if !o.lines {
@@ -179,7 +225,18 @@ func (a *application) root() *cobra.Command {
 		}
 		return nil
 	}
-	root.AddCommand(a.search(), a.scrape(), a.enrich(), a.usage(), a.login(), a.logout(), a.status(true), a.status(false), a.setup(true), a.setup(false), a.doctor(), a.mcp(), a.update(), a.uninstall())
+	root.AddGroup(&cobra.Group{ID: "web", Title: "Web and data"}, &cobra.Group{ID: "automate", Title: "Automation"}, &cobra.Group{ID: "account", Title: "Account and debugging"}, &cobra.Group{ID: "setup", Title: "Sign-in and setup"})
+	add := func(group string, cmds ...*cobra.Command) {
+		for _, c := range cmds {
+			c.GroupID = group
+			root.AddCommand(c)
+		}
+	}
+	add("web", a.search(), a.scrape(), a.siteMap(), a.crawl(), a.answer(), a.brand(), a.enrich())
+	add("automate", a.batches(), a.monitors())
+	add("account", a.usage(), a.logs(), a.webhooks(), a.browser(), a.feedback())
+	add("setup", a.login(), a.logout(), a.status(true), a.status(false), a.setup(true), a.setup(false), a.doctor(), a.mcp())
+	root.AddCommand(a.update(), a.uninstall())
 	root.AddCommand(command("version", "Show the installed version", 0, 0, func(*cobra.Command, []string) error {
 		return a.report(object{"version": a.version}, "context-dev "+a.version)
 	}))
@@ -196,6 +253,19 @@ func (a *application) root() *cobra.Command {
 			}
 			result["operation"] = operation
 			result["components"] = components
+			for _, alt := range strings.Fields(c.Annotations["variants"]) {
+				op, defs, err := operationSchema(alt)
+				if err != nil {
+					return err
+				}
+				if result["variants"] == nil {
+					result["variants"] = object{}
+				}
+				obj(result["variants"])[alt] = op
+				for k, v := range obj(defs["schemas"]) {
+					obj(components["schemas"])[k] = v
+				}
+			}
 			result["preview"] = "--dry-run validates locally and reports anonymous_allowed without reading credentials."
 		}
 		result["version"] = 1
@@ -228,6 +298,38 @@ func (a *application) root() *cobra.Command {
 	})
 	help.Flags().BoolVar(&all, "all", false, "List all commands")
 	root.SetHelpCommand(help)
+	defaultHelp := root.HelpFunc()
+	root.SetHelpFunc(func(c *cobra.Command, args []string) {
+		if c != root {
+			defaultHelp(c, args)
+			return
+		}
+		fmt.Fprintln(a.out, root.Long)
+		for _, group := range []struct{ title, commands string }{
+			{"Web and data", "search scrape map crawl answer brand enrich"},
+			{"Automation", "batches monitors"},
+			{"Account and debugging", "usage logs webhooks browser feedback"},
+		} {
+			fmt.Fprintln(a.out, "\n"+group.title)
+			for _, name := range strings.Fields(group.commands) {
+				cmd, _, _ := root.Find([]string{name})
+				use := cmd.Use
+				switch name {
+				case "browser":
+					use = "browser profiles"
+				case "usage":
+					use += " [history]"
+				case "batches", "monitors", "logs", "webhooks":
+					use += " [action]"
+				}
+				fmt.Fprintf(a.out, "  %-21s%s\n", use, cmd.Short)
+			}
+		}
+		fmt.Fprintln(a.out, "\nSign-in and setup   login  whoami  logout  status  init  setup  mcp  doctor")
+		fmt.Fprintln(a.out, "CLI tools           schema  help  completion  version  update  uninstall")
+		fmt.Fprintln(a.out, "\nUse context-dev COMMAND --help for flags, help --all for the full list.")
+		fmt.Fprintln(a.out, "Preview requests with --dry-run. Use --agent for bounded JSON and no prompts.")
+	})
 	return root
 }
 

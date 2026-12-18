@@ -1,0 +1,192 @@
+package cli
+
+import (
+	"io"
+	"os"
+
+	"github.com/spf13/cobra"
+)
+
+func (a *application) collection(name, description string) *cobra.Command {
+	var status, query, kind, detect string
+	var tags []string
+	var exact bool
+	var pages pagination
+	c := dataCommand(name, command(name, description, 0, 0, func(c *cobra.Command, _ []string) error {
+		p := object{}
+		pages.apply(p)
+		put(p, "status", status)
+		put(p, "q", query)
+		put(p, "target_type", kind)
+		put(p, "change_detection_type", detect)
+		if exact {
+			if query == "" {
+				return invalid("--exact needs --search")
+			}
+			p["search_type"] = "exact"
+		}
+		if len(tags) > 0 {
+			p["tags"] = tags
+		}
+		return a.runData(c.Context(), name, p, false)
+	}))
+	pages.flags(c)
+	f := c.Flags()
+	f.StringVar(&query, "search", "", "Find matching items by prefix")
+	f.BoolVar(&exact, "exact", false, "Match the complete search term")
+	f.StringSliceVar(&tags, "tag", nil, "Filter by tag")
+	if name == "monitors" {
+		f.StringVar(&status, "status", "", "active, paused or failed")
+		f.StringVar(&kind, "type", "", "page, sitemap, extract or search")
+		f.StringVar(&detect, "detect", "", "exact or semantic")
+	} else {
+		f.StringVar(&status, "status", "", "pending, queued, running, cancelling, completed, cancelled or failed")
+	}
+	return c
+}
+
+func (a *application) batches() *cobra.Command {
+	c := a.collection("batches", "List batches, submit jobs and collect results")
+	c.Example = "  context-dev batches --status running\n  context-dev batches submit urls.txt --dry-run\n  context-dev batches results BATCH_ID --wait --jsonl"
+	c.AddCommand(a.batchSubmit(), a.byID("batchGet", "get ID", "Check progress, charges and failures"),
+		a.mutation(a.byID("batchCancel", "cancel ID", "Stop remaining work and refund unused credits")),
+		a.mutation(a.byID("batchDelete", "delete ID", "Permanently remove a finished batch and its results")))
+	var pages pagination
+	results := dataCommand("batchResults", command("results ID", "Read finished items and per-page errors", 1, 1, func(c *cobra.Command, args []string) error {
+		p := object{}
+		pages.apply(p)
+		if a.opts.all && a.opts.json {
+			return invalid("--all streams results. Use --jsonl instead of --json (add --jsonl to --agent)")
+		}
+		return a.runData(c.Context(), "batchResults", p, false, args...)
+	}))
+	pages.flags(results)
+	results.Flags().BoolVar(&a.opts.wait, "wait", false, "Wait for a terminal batch state, up to --timeout")
+	results.Flags().BoolVar(&a.opts.all, "all", false, "Stream all remaining pages in order")
+	c.AddCommand(results)
+	return c
+}
+
+func (a *application) batchSubmit() *cobra.Command {
+	var x extras
+	var hook string
+	var formats []string
+	c := a.mutation(dataCommand("batchSubmit", command("submit [FILE|-]", "Submit one URL per line or a complete batch via --params", 0, 1, func(c *cobra.Command, args []string) error {
+		p := object{}
+		if len(args) == 1 {
+			var r io.Reader = a.in
+			if args[0] != "-" {
+				f, e := os.Open(args[0])
+				if e != nil {
+					return invalid("Cannot open URL file: %v", e)
+				}
+				defer f.Close()
+				r = f
+			} else {
+				a.interactive = false
+			}
+			urls, e := readURLs(r, 100000, 32<<20)
+			if e != nil {
+				return e
+			}
+			entries := make([]any, len(urls))
+			for i, raw := range urls {
+				entries[i] = object{"url": raw}
+			}
+			outputs := object{}
+			if len(formats) == 0 {
+				outputs["markdown"] = true
+			}
+			for _, format := range formats {
+				outputs[format] = true
+			}
+			p["input"] = object{"mode": "scrape", "data": object{"formats": outputs, "urls": entries}}
+		} else if x.params == "" || len(formats) > 0 {
+			return invalid("Supply a URL file, - for stdin, or a complete job via --params @job.json")
+		}
+		if hook != "" {
+			p["webhook"] = object{"url": hook}
+		}
+		if err := x.apply(p); err != nil {
+			return err
+		}
+		if err := a.validateHook(p, true); err != nil {
+			return err
+		}
+		if err := validateBatchInput(obj(p["input"])); err != nil {
+			return err
+		}
+		return a.runData(c.Context(), "batchSubmit", p, false)
+	})))
+	c.Example = "  context-dev batches submit urls.txt --format markdown --dry-run\n  context-dev map example.com --urls | context-dev batches submit - --dry-run\n  context-dev batches submit --params @job.json --yes"
+	x.paramsFlag(c)
+	f := c.Flags()
+	f.StringSliceVarP(&formats, "format", "f", nil, "Scrape formats for each URL (default markdown)")
+	f.StringSliceVar(&x.tags, "tag", nil, "Batch labels")
+	f.StringVar(&hook, "webhook", "", "URL to receive the completion event")
+	f.StringVar(&a.opts.secretFile, "secret-output", "", "New private file for the one-time webhook secret")
+	a.idempotencyFlag(c)
+	return c
+}
+
+func (a *application) validateHook(p object, batch bool) error {
+	hook := obj(p["webhook"])
+	if hook == nil {
+		if a.opts.secretFile != "" {
+			return invalid("--secret-output needs a new webhook URL")
+		}
+		return nil
+	}
+	if _, ok := hook["secret"]; ok {
+		return invalid("Webhook secrets are generated by Context.dev")
+	}
+	target, err := publicURL(stringVal(hook["url"]))
+	if err != nil {
+		return err
+	}
+	hook["url"] = target
+	if a.opts.secretFile == "-" {
+		return invalid("Choose a new private file for the webhook secret")
+	}
+	if batch && a.opts.secretFile == "" && !a.opts.dryRun {
+		return invalid("Use --secret-output FILE to save the batch signing secret. It is returned only once")
+	}
+	return nil
+}
+
+func validateBatchInput(input object) error {
+	data := obj(input["data"])
+	if _, err := validateFormats(data, true); err != nil {
+		return err
+	}
+	if _, ok := obj(data["sharedParams"])["profile"]; ok {
+		return invalid("Batches cannot use saved website sessions")
+	}
+	if input["mode"] == "scrape" {
+		entries, _ := data["urls"].([]any)
+		for i, item := range entries {
+			entry := obj(item)
+			u, e := publicURL(stringVal(entry["url"]))
+			if e != nil {
+				return invalid("URL %d: %v", i+1, e)
+			}
+			entry["url"] = u
+		}
+	} else if input["mode"] == "crawl" {
+		source := obj(data["source"])
+		if source["type"] == "sitemap" {
+			domain, e := publicDomain(stringVal(source["domain"]))
+			if e != nil {
+				return e
+			}
+			source["domain"] = domain
+		} else {
+			u, e := publicURL(stringVal(source["url"]))
+			if e != nil {
+				return e
+			}
+			source["url"] = u
+		}
+	}
+	return nil
+}

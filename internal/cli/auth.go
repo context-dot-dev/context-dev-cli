@@ -175,13 +175,21 @@ func (a *application) credential(ctx context.Context, force bool, previous strin
 	return next, nil
 }
 func (a *application) login() *cobra.Command {
-	var noOpen, usage bool
+	var noOpen bool
+	var grants requestedAccess
 	c := command("login", "Connect your Context.dev account in a browser", 0, 0, func(c *cobra.Command, _ []string) error {
-		return a.signIn(c.Context(), noOpen, usage)
+		for _, v := range []string{grants.batches, grants.monitors} {
+			if v != "" && v != "read" && v != "write" {
+				return invalid("Choose read or write for --batches and --monitors")
+			}
+		}
+		return a.signIn(c.Context(), noOpen, grants)
 	})
 	c.Flags().BoolVar(&noOpen, "no-open", false, "Show the link without opening a browser (requires loopback access)")
-	c.Flags().BoolVar(&usage, "usage", false, "Also grant logs:read for usage and request logs")
-	c.Example = "  context-dev login\n  context-dev login --usage --profile work"
+	c.Flags().StringVar(&grants.batches, "batches", "", "Add batch and batch webhook access (read or write)")
+	c.Flags().StringVar(&grants.monitors, "monitors", "", "Add monitor and monitor webhook access (read or write)")
+	c.Flags().BoolVar(&grants.usage, "usage", false, "Also grant logs:read for usage and request logs")
+	c.Example = "  context-dev login\n  context-dev login --usage --profile work\n  context-dev login --monitors read --batches write"
 	return c
 }
 
@@ -189,7 +197,7 @@ func oauthUnavailable() error {
 	return problem(3, "OAUTH_UNCONFIGURED", "This build has no OAuth app ID. Use an official release or set CONTEXT_DEV_OAUTH_CLIENT_ID to a registered public client.")
 }
 
-func (a *application) signIn(ctx context.Context, noOpen, usage bool) error {
+func (a *application) signIn(ctx context.Context, noOpen bool, grants requestedAccess) error {
 	if a.opts.noInput || a.opts.anonymous || a.opts.json || a.opts.lines {
 		return invalid("Browser sign-in requires user interaction. Use CONTEXT_DEV_API_KEY in automation.")
 	}
@@ -209,17 +217,26 @@ func (a *application) signIn(ctx context.Context, noOpen, usage bool) error {
 	if e = os.MkdirAll(filepath.Dir(marker), 0700); e != nil {
 		return e
 	}
-	if _, e = a.auth.read(name); e != nil && !errors.Is(e, keyring.ErrNotFound) {
+	previous, e := a.auth.read(name)
+	if e != nil && !errors.Is(e, keyring.ErrNotFound) {
 		return keyringError()
 	}
-	scope := "data:execute profile"
-	if usage {
-		scope += " logs:read"
+	if previous.ClientID != a.clientID || !exists(marker) {
+		previous = session{}
+	}
+	scope := grants.scopes(previous.Scope)
+	if containsScope(scope, "logs:read") {
 		fmt.Fprintln(a.stderr, "Usage access also allows reading organization request logs.")
 	}
 	token, e := a.authorize(ctx, scope, noOpen)
 	if e != nil {
 		return e
+	}
+	for _, want := range strings.Fields(scope) {
+		if want != "profile" && !hasAccess(token.Scope, want) {
+			_ = a.revoke(ctx, token)
+			return problem(3, "INCOMPLETE_GRANT", "The sign-in did not grant "+want+". Your saved login is unchanged.")
+		}
 	}
 	if e = a.auth.save(name, token); e != nil {
 		_ = a.revoke(ctx, token)

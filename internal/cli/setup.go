@@ -50,8 +50,9 @@ func (a *application) setup(init bool) *cobra.Command {
 	}
 	for _, sub := range []struct{ name, description string }{
 		{"skills", "Install just the Context web skill"},
+		{"refresh", "Update only existing managed skills and instructions in this scope"},
 		{"defaults", "Prefer Context for public web research, keeping native fallback unless --strict"},
-		{"mcp", "Register the local three-tool MCP server with supported clients"},
+		{"mcp", "Register local MCP research tools with supported clients"},
 		{"undo", "Remove only the selected setup changes made by this CLI"},
 	} {
 		child := command(sub.name, sub.description, 0, 0, run)
@@ -142,6 +143,27 @@ func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, erro
 		return nil, nil, invalid("MCP registrations are user-scoped")
 	}
 	known := clients(user, false)
+	if kind == "refresh" {
+		var selected []entry
+		for _, item := range m {
+			if item.Scope != scope || (item.Kind != "skill" && item.Kind != "rule") {
+				continue
+			}
+			if len(flags.clients) > 0 && !slices.ContainsFunc(item.owners(), func(owner string) bool { return slices.Contains(flags.clients, owner) }) {
+				continue
+			}
+			// Removing a skill is a user decision. Refresh never recreates it.
+			_, _, present, err := item.inspect()
+			if err != nil {
+				return nil, nil, err
+			}
+			if present {
+				selected = append(selected, item)
+			}
+		}
+		slices.SortFunc(selected, func(a, b entry) int { return strings.Compare(a.key(), b.key()) })
+		return selected, nil, nil
+	}
 	if kind == "undo" {
 		var result []entry
 		for _, item := range m {
@@ -290,6 +312,8 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	action := "Install"
 	if kind == "undo" {
 		action = "Remove"
+	} else if kind == "refresh" {
+		action = "Update"
 	}
 	for _, ch := range changes {
 		plan = append(plan, fmt.Sprintf("%s %s %s  %s", action, ch.Client, ch.Kind, ch.Path))
@@ -355,7 +379,7 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 		}
 	}
 	if flags.browser {
-		if e = a.signIn(ctx, false, false); e != nil {
+		if e = a.signIn(ctx, false, requestedAccess{}); e != nil {
 			return e
 		}
 	}
@@ -397,7 +421,7 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 		!a.opts.anonymous && a.clientID != "" && os.Getenv("CONTEXT_DEV_API_KEY") == "" {
 		marker, err := statePath("profiles", a.profile())
 		if err == nil && !exists(marker) && a.confirm("Sign in now in your browser for more indexes and formats?") {
-			return a.signIn(ctx, false, false)
+			return a.signIn(ctx, false, requestedAccess{})
 		}
 	}
 	return nil

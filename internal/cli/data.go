@@ -196,20 +196,50 @@ func publicURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
+func validateFormats(p object, batch bool) (int, error) {
+	fm := obj(p["formats"])
+	for _, pair := range [][2]string{{"json", "schema"}, {"highlights", "focus"}, {"parse", "parser"}, {"network", "network-url"}} {
+		format, flag := pair[0], pair[1]
+		if fm[format] == true && p[format+"Params"] == nil {
+			if batch {
+				return 0, invalid("%s requires input.data.%sParams in --params", format, format)
+			}
+			return 0, invalid("%s requires --%s or %sParams", format, flag, format)
+		}
+	}
+	enabled := 0
+	for _, v := range fm {
+		if v == true {
+			enabled++
+		}
+	}
+	if enabled == 0 {
+		return 0, invalid("Enable at least one scrape format")
+	}
+	return enabled, nil
+}
+
 func (a *application) scrape() *cobra.Command {
 	var formats, patterns, include, exclude []string
-	var focus, schema, parser, wait, country string
-	var full, main bool
+	var focus, schema, parser, wait, country, browserProfile string
+	var full, main, stdin bool
 	var age time.Duration
 	var x extras
-	c := command("scrape URL", "Read a public URL as Markdown or extract specific formats", 1, 1, func(c *cobra.Command, args []string) error {
-		raw, e := a.input(args[0])
-		if e != nil {
-			return e
+	c := command("scrape [URL]", "Read a URL as Markdown or extract specific formats", 0, 1, func(c *cobra.Command, args []string) error {
+		if stdin == (len(args) > 0) {
+			return invalid("Provide a URL or use --stdin for one URL per line")
 		}
-		target, e := publicURL(raw)
-		if e != nil {
-			return e
+		var target string
+		var e error
+		if !stdin {
+			raw, err := a.input(args[0])
+			if err != nil {
+				return err
+			}
+			target, e = publicURL(raw)
+			if e != nil {
+				return e
+			}
 		}
 		fm := object{}
 		p := object{"url": target, "formats": fm}
@@ -278,22 +308,20 @@ func (a *application) scrape() *cobra.Command {
 		if len(fm) == 0 {
 			fm["markdown"] = true
 		}
-		if obj(p["sharedParams"])["profile"] != nil {
-			return invalid("Saved site login profiles are unavailable to the CLI")
+		if _, ok := obj(p["sharedParams"])["profile"]; ok {
+			return invalid("Use --browser-profile ID to reuse a saved session with an API key. Login details are not accepted")
 		}
-		for format, flag := range map[string]string{"json": "schema", "highlights": "focus", "parse": "parser", "network": "network-url"} {
-			if fm[format] == true && p[format+"Params"] == nil {
-				return invalid("%s requires --%s or %sParams", format, flag, format)
+		if c.Flags().Changed("browser-profile") {
+			if stdin || args[0] == "-" || a.opts.anonymous || a.opts.profile != "" {
+				return invalid("--browser-profile requires one explicit HTTPS URL and CONTEXT_DEV_API_KEY")
+			}
+			if err := useBrowserProfile(p, browserProfile); err != nil {
+				return err
 			}
 		}
-		enabled := 0
-		for _, value := range fm {
-			if value == true {
-				enabled++
-			}
-		}
-		if enabled == 0 {
-			return invalid("Enable at least one scrape format")
+		enabled, err := validateFormats(p, false)
+		if err != nil {
+			return err
 		}
 		if fm["bytes"] == true || fm["screenshot"] == true {
 			if a.opts.max > 0 && !a.opts.dryRun {
@@ -303,10 +331,18 @@ func (a *application) scrape() *cobra.Command {
 				return invalid("Use --output FILE or redirect binary output")
 			}
 		}
+		if stdin {
+			if fm["bytes"] == true || fm["screenshot"] == true {
+				return invalid("Use batches submit for multiple binary results")
+			}
+			return a.scrapeLines(c.Context(), p)
+		}
 		return a.runData(c.Context(), "scrape", p, false)
 	})
-	c.Example = "  context-dev scrape example.com\n  context-dev scrape example.com --format markdown,images --json\n  context-dev scrape example.com --full-page -o page.png\n  context-dev scrape example.com --schema @fields.json"
+	c.Example = "  context-dev scrape example.com\n  context-dev scrape example.com --format markdown,images --json\n  context-dev scrape example.com --full-page -o page.png\n  context-dev scrape example.com --schema @fields.json\n  context-dev search \"Stripe webhooks\" --urls | context-dev scrape --stdin --jsonl"
 	f := c.Flags()
+	f.BoolVar(&stdin, "stdin", false, "Read up to 500 public URLs, one per line. Defaults to JSONL")
+	f.StringVar(&browserProfile, "browser-profile", "", "Saved website profile ID for one HTTPS URL (API key only)")
 	f.StringSliceVarP(&formats, "format", "f", nil, "markdown (default), html, screenshot, images, bytes, json, highlights, product, parse, network, changes")
 	f.StringVar(&focus, "focus", "", "Extract passages relevant to this question")
 	f.StringVar(&schema, "schema", "", "JSON Schema for structured extraction, inline or @file")
