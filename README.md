@@ -123,6 +123,16 @@ Look for `estimated_credits` (3 here), `within_budget`, and `anonymous_allowed`.
 
 With `--max-credits`, the CLI stops if the estimate exceeds your limit or has no known upper bound, as with recurring monitors.
 
+### CLI telemetry
+
+Signed-in API requests include the CLI version, OS family, CPU architecture and, when detected, the active coding agent. The CLI checks known environment markers for Codex, Claude Code, Cursor, Gemini CLI, OpenCode, Goose and Cline. It sends only a recognized name. It never scans installed tools or adds environment values, hostnames, file contents or device IDs to telemetry.
+
+The CLI sends these headers with the API request. The `--agent` output flag does not identify an agent. Requests without credentials and live diagnostics include only the client name and version for attribution.
+
+For supported signed-in operations, Context.dev sends this metadata, organization ID, operation name, HTTP status and credit count to PostHog. The event excludes query text, URLs, arguments, API keys and responses. Zero-data-retention requests skip this event.
+
+To omit the CLI identifier, version, platform and agent from API requests, set `CONTEXT_DEV_NO_TELEMETRY=1` or `DO_NOT_TRACK=1`. Normal API processing, billing and request logging still apply.
+
 ### More examples
 
 <details>
