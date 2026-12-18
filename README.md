@@ -48,7 +48,9 @@ npx -y @context-dot-dev/cli@latest init
 2. **Review the changes.** The `-y` above approves only the npm download. Confirm the setup plan and sign in if you'd like.
 3. **Check your install.** Run `context-dev version`. You can now use `context-dev` directly without Node.js or npm.
 
-By default, setup tests an anonymous search and a page read. Add `--offline` to skip those checks. To include browser sign-in, use `init --browser`. If your terminal can't find `context-dev`, [check your PATH](#troubleshooting).
+After the download, `init` installs the CLI and agent files locally without using your anonymous quota. To test an anonymous search and page read separately, run `context-dev doctor --live`.
+
+Use `init --offline` to skip the sign-in prompt or `init --browser` to require browser sign-in. If your terminal can't find `context-dev`, [check your PATH](#troubleshooting).
 
 <details>
 <summary><strong>Install just the CLI or pin a version for CI</strong></summary>
@@ -309,7 +311,7 @@ Choose from `claude-code`, `codex`, `copilot`, `cursor`, `gemini`, `hermes`, `op
 
 Remove `--dry-run` to apply a preview. To refresh or undo project settings, add `--scope project` and run the command in that project.
 
-Only use `--strict` if you want to disable native search in Codex or Claude Code. In Claude Code it also disables native fetch. Preview with `context-dev setup defaults --client codex --strict --dry-run`.
+Only use `--strict` if you want to disable native search in Codex or Claude Code. In Claude Code it also disables native fetch. Strict mode checks anonymous search and page reads before changing native tools. Preview with `context-dev setup defaults --client codex --strict --dry-run`.
 
 **Model Context Protocol (MCP)** lets your agent call the tools directly. To install the CLI and register anonymous search and scrape for Gemini CLI in one step, run the following command.
 
@@ -380,8 +382,8 @@ Diagnostics go to standard error. For machine-readable errors, check `error.retr
 ## Troubleshooting
 
 - **Command not found?** Setup leaves your shell profile alone. On macOS or Linux, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile. On Windows, add `%USERPROFILE%\.local\bin` to your user PATH. Reopen your terminal and run `context-dev doctor`.
-- **“Installed, but public checks failed”?** Run `context-dev version` to confirm the install. If you hit a rate limit, wait for the retry interval shown in the error, then run `context-dev doctor --live` to retry the checks.
-- **Agent can't see the CLI?** Run `context-dev setup status` in the same environment and restart the client. `context-dev doctor --live` also tests an anonymous search and page read.
+- **Rate limit during a live check or an older install?** Run `context-dev doctor` to check the local installation. Wait for the retry interval before running `context-dev doctor --live` again.
+- **Agent can't see the CLI?** Run `context-dev setup status` in the same environment and restart the client.
 - **Request timed out?** Check [service status](https://status.context.dev). A signed-in request may have used credits. Check `context-dev usage` or `context-dev logs` before retrying.
 - **Coming from v1?** Read the [migration guide](docs/cli-design.md#upgrade-safely) before upgrading. If you used local search, review your scripts before allowing online queries with `init --migrate`.
 

@@ -41,7 +41,7 @@ func (a *application) setup(init bool) *cobra.Command {
 	c.Example = "  context-dev " + name + " --dry-run\n  context-dev " + name + " --client codex,claude-code"
 	if init {
 		f.BoolVar(&flags.browser, "browser", false, "Also sign in through the browser")
-		f.BoolVar(&flags.offline, "offline", false, "Skip the anonymous public sample")
+		f.BoolVar(&flags.offline, "offline", false, "Skip the optional browser sign-in prompt")
 		f.BoolVar(&flags.installOnly, "install-only", false, "Install just the executable without editing agent settings")
 		f.BoolVar(&flags.skipInstall, "skip-install", false, "Only configure the current installation")
 		f.BoolVar(&flags.migrate, "migrate", false, "Confirm that root search now sends queries online after auditing old scripts")
@@ -261,7 +261,7 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 			}
 		} else if !a.opts.json && !a.opts.lines && !a.opts.noInput {
 			// A piped one-line install cannot approve edits to personal agent settings.
-			flags.installOnly, flags.offline, flags.yes = true, true, true
+			flags.installOnly, flags.yes = true, true
 		}
 	}
 	if !a.opts.dryRun {
@@ -326,9 +326,6 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	}
 	if flags.strict {
 		plan = append(plan, "Restrict native web search (and WebFetch in Claude Code). Restore with context-dev setup undo --client "+flags.clients[0])
-	}
-	check := flags.strict || kind == "init" && !flags.offline
-	if check {
 		plan = append(plan, "Verify with anonymous search for '"+probeQuery+"' and a Markdown read of "+probePage)
 	}
 	plan = append(plan, notes...)
@@ -339,7 +336,8 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	if a.opts.dryRun {
 		return a.report(object{"dry_run": true, "plan": plan}, description)
 	}
-	if flags.strict && !flags.confirmStrict || !flags.strict && !flags.yes && (len(changes) > 0 || kind == "init") {
+	needsConfirmation := flags.strict && !flags.confirmStrict || !flags.strict && !flags.yes && (len(changes) > 0 || kind == "init")
+	if needsConfirmation {
 		if !a.interactive {
 			return invalid("Review --dry-run, then pass --yes to apply. Strict mode requires --confirm-strict.")
 		}
@@ -378,15 +376,12 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 			return e
 		}
 	}
-	if flags.browser {
-		if e = a.signIn(ctx, false, requestedAccess{}); e != nil {
-			return e
-		}
-	}
 	report := object{"applied": true, "changed": len(changes), "plan": plan, "on_path": onPath()}
 	result := fmt.Sprintf("Applied %d integration changes.", len(changes))
 	if flags.installOnly {
 		result = "Installed the CLI. Run context-dev setup to connect your agents."
+	} else if install != nil {
+		result = "Context.dev is installed. " + result
 	}
 	if kind != "undo" && len(items) > 0 {
 		result += " Start a fresh agent session to discover them."
@@ -397,31 +392,37 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	if legacySearch() {
 		result += "\nLegacy installation detected. Review scripts before using init --migrate. For a single public query use search --online."
 	}
-	if check {
-		if !flags.strict {
-			if e = a.probe(ctx); e != nil {
-				return fmt.Errorf("installed, but public checks failed: %w. Try context-dev doctor --live", e)
-			}
-		}
+	if flags.strict {
 		report["verified"] = true
 		result += "\nAnonymous search and scrape passed."
 	}
-	if kind == "init" && !flags.installOnly {
-		result += "\nTry  context-dev scrape " + probePage + " --anonymous"
+	if kind == "init" && !flags.installOnly && !flags.offline {
+		result += "\nTo test search and page reads, run context-dev doctor --live."
 		if !flags.browser && a.clientID != "" {
-			result += "\nConnect an account with  context-dev login"
+			result += "\nConnect an account with " + a.loginHint("")
 		}
 	}
-	if err := a.report(report, description+"\n\n"+result); err != nil {
+	if !needsConfirmation {
+		result = description + "\n\n" + result
+	}
+	if err := a.report(report, result); err != nil {
 		return err
 	}
-	// Keep the free first run usable if a user declines. Never launch a
-	// browser from an unattended installation or replace an existing login.
-	if kind == "init" && a.interactive && !flags.yes && !flags.browser && !flags.offline && !flags.installOnly &&
+	// Setup is complete. Only an explicit --browser makes sign-in required.
+	if flags.browser {
+		return a.signIn(ctx, false, requestedAccess{})
+	}
+	if kind == "init" && a.interactive && !flags.yes && !flags.offline && !flags.installOnly &&
 		!a.opts.anonymous && a.clientID != "" && os.Getenv("CONTEXT_DEV_API_KEY") == "" {
 		marker, err := statePath("profiles", a.profile())
-		if err == nil && !exists(marker) && a.confirm("Sign in now in your browser for more indexes and formats?") {
-			return a.signIn(ctx, false, requestedAccess{})
+		if err != nil || exists(marker) || !a.confirm("Sign in now in your browser for more indexes and formats?") {
+			return nil
+		}
+		if err := a.signIn(ctx, false, requestedAccess{}); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			fmt.Fprintf(a.stderr, "Sign-in didn't finish. Setup is complete. To try again, run %s.\n", a.loginHint(""))
 		}
 	}
 	return nil

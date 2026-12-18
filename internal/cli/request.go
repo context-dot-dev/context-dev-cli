@@ -424,7 +424,7 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 	if a.opts.idempotencyKey != "" && r.Method == "POST" && (r.Path == "/batch/submit" || strings.HasSuffix(r.Path, "/retry")) {
 		req.Header.Set("Idempotency-Key", a.opts.idempotencyKey)
 	}
-	// Preserve the API's existing CLI attribution and exclude init/doctor from usage metrics.
+	// Distinguish live diagnostics from ordinary CLI requests in usage metrics.
 	client := "ContextDev/CLI "
 	if a.check {
 		client = "ContextDev/CLI-Check "
