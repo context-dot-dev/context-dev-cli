@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -239,8 +240,8 @@ func (a *application) confirm(prompt string) bool {
 }
 
 func setupPlanError(err error, kind string, flags setupFlags, items []entry) error {
-	file, ok := err.(*unsafeFileError)
-	if !ok || file.mode&os.ModeSymlink == 0 || (kind != "setup" && kind != "init" && kind != "defaults") {
+	var file *unsafeFileError
+	if !errors.As(err, &file) || file.mode&os.ModeSymlink == 0 || (kind != "setup" && kind != "init" && kind != "defaults") {
 		return err
 	}
 	// A shared rule's registered owner may differ from the requested client.
@@ -249,14 +250,16 @@ func setupPlanError(err error, kind string, flags setupFlags, items []entry) err
 			continue
 		}
 		f := problem(1, "ERROR", fmt.Sprintf("Refusing to edit %s because it is a symlink. No changes applied.", item.Path))
-		if kind == "init" && !flags.skipInstall {
-			f.Message += " If the CLI isn't installed, run init --install-only with the same launcher first."
-		}
-		f.NextCommand = "context-dev setup skills --client " + item.Client
+		retry := "context-dev setup skills --client " + item.Client
 		if flags.scope == "project" {
-			f.NextCommand += " --scope project"
+			retry += " --scope project"
 		}
-		f.Message += " To install only the skill, run " + f.NextCommand
+		if kind == "init" && !flags.skipInstall {
+			f.Message += " First run init --install-only with the same v2 launcher."
+		} else {
+			f.NextCommand = retry
+		}
+		f.Message += " To install only the " + item.Client + " skill, run " + retry
 		return f
 	}
 	return err

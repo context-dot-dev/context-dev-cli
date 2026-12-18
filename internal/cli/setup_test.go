@@ -178,19 +178,24 @@ func TestLinkedUserInstructions(t *testing.T) {
 	}
 
 	const retry = "context-dev setup skills --client claude-code"
+	const hint = "To install only the claude-code skill, run " + retry
 	for _, args := range [][]string{
 		{"setup", "--client", "claude-code", "--yes"},
-		{"init", "--client", "claude-code", "--mcp", "--yes"},
+		{"init", "--client", "claude-code", "--skip-install", "--yes"},
 		{"setup", "defaults", "--client", "claude-code", "--dry-run"},
 		{"setup", "defaults", "--client", "claude-code", "--strict", "--confirm-strict"},
 	} {
 		_, stderr := invoke(t, a, 1, args...)
-		if !strings.Contains(stderr, link) || !strings.Contains(stderr, "symlink") || !strings.HasSuffix(strings.TrimSpace(stderr), retry) {
+		if !strings.Contains(stderr, link) || !strings.Contains(stderr, "symlink") ||
+			!strings.HasSuffix(strings.TrimSpace(stderr), "No changes applied. "+hint) {
 			t.Fatal(stderr)
 		}
-		if strings.Contains(stderr, "init --install-only") != (args[0] == "init") {
-			t.Fatal(stderr)
-		}
+	}
+	_, stderr := invoke(t, a, 1, "init", "--client", "claude-code", "--mcp", "--yes", "--agent")
+	f := obj(decode(t, stderr)["error"])
+	const steps = "No changes applied. First run init --install-only with the same v2 launcher. " + hint
+	if _, ok := f["next_command"]; ok || !strings.HasSuffix(stringVal(f["message"]), steps) {
+		t.Fatal(stderr)
 	}
 	binary, _ := nativePath()
 	registry, _ := statePath("managed.json")
@@ -231,8 +236,10 @@ func TestLinkedProjectInstructions(t *testing.T) {
 		}
 	}
 	_, stderr := invoke(t, a, 1, "setup", "--client", "claude-code,pi", "--scope", "project", "--yes", "--agent")
-	retry := stringVal(obj(decode(t, stderr)["error"])["next_command"])
-	if retry != "context-dev setup skills --client pi --scope project" {
+	f := obj(decode(t, stderr)["error"])
+	retry := stringVal(f["next_command"])
+	if retry != "context-dev setup skills --client pi --scope project" ||
+		!strings.HasSuffix(stringVal(f["message"]), "No changes applied. To install only the pi skill, run "+retry) {
 		t.Fatal(stderr)
 	}
 	skill := filepath.Join(project, ".pi", "skills", "context-web", "SKILL.md")
