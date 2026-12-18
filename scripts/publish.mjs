@@ -1,8 +1,9 @@
 // Run from the reviewed release commit. A retry can complete missing uploads
 // but must never replace a previously published asset or npm version.
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {readFileSync, realpathSync} from 'node:fs';
+import {mkdtempSync, readFileSync, realpathSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -12,7 +13,27 @@ const registry = 'https://registry.npmjs.org';
 // npm can accept an upload and return 404 for several minutes during processing.
 // Poll quickly for 30 seconds, then twice per minute for a total of ten minutes.
 const propagationDelaysSeconds = [2, 4, 6, 8, 10, ...Array(19).fill(30)];
-const runCommand = (tool, ...args) => execFileSync(tool, args, {encoding:'utf8', stdio:['ignore','pipe','inherit']}).trim();
+function runCommand(tool, ...args) {
+  if (tool === 'npm') return publishPackage(...args);
+  return execFileSync(tool, args, {encoding:'utf8', stdio:['ignore','pipe','inherit']}).trim();
+}
+
+async function publishPackage(...args) {
+  // Concurrent npm processes need separate Sigstore trust caches.
+  const cache = mkdtempSync(join(tmpdir(), 'cli-publish-'));
+  try {
+    await new Promise((resolve, reject) => {
+      const child = spawn('npm', [...args, '--cache', cache], {stdio:['ignore','inherit','inherit']});
+      child.once('error', reject);
+      child.once('close', (code, signal) => {
+        if (code === 0) resolve();
+        else reject(Error('npm publish failed for ' + args[1] + ' (' + (signal || code) + ')'));
+      });
+    });
+  } finally {
+    rmSync(cache, {recursive:true, force:true});
+  }
+}
 
 async function lookupPackage(name, version) {
   const res = await fetch(registry + '/' + name.replace('/', '%2f') + '/' + version, {
@@ -119,11 +140,11 @@ export async function publish(kind, env, {root='dist', run=runCommand, lookup=lo
     }
     return true;
   }
-  const missing = [];
-  for (const item of packages) if (!await present(item)) missing.push(item);
-  for (const item of missing) {
+  const existing = await Promise.all(packages.map(present));
+  async function publishMissing(item, index) {
+    if (existing[index]) return;
     verifyTag();
-    run('npm', 'publish', item.path, '--registry=' + registry, '--access', 'public', '--provenance',
+    await run('npm', 'publish', item.path, '--registry=' + registry, '--access', 'public', '--provenance',
       '--ignore-scripts', '--tag', candidate ? 'next' : 'latest');
     for (let attempt=0; !await present(item); attempt++) {
       if (attempt === propagationDelaysSeconds.length) {
@@ -133,6 +154,13 @@ export async function publish(kind, env, {root='dist', run=runCommand, lookup=lo
       await wait(propagationDelaysSeconds[attempt] * 1000);
     }
   }
+  // Keep the launcher on the previous version until every native package is
+  // visible with the expected bytes. Drain outstanding uploads even on error.
+  const launcher = packages.length - 1;
+  const results = await Promise.allSettled(packages.slice(0, launcher).map(publishMissing));
+  const failure = results.find(result => result.status === 'rejected');
+  if (failure) throw failure.reason;
+  await publishMissing(packages[launcher], launcher);
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) await publish(process.argv[2], process.env);

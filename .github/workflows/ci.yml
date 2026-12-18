@@ -29,7 +29,7 @@ jobs:
           git diff --exit-code -- go.mod go.sum
           go test -race ./...
           sh -n packaging/install.sh
-          shellcheck packaging/install.sh
+          shellcheck packaging/install.sh scripts/tag-main scripts/verify-release-tag
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -43,3 +43,30 @@ jobs:
           .\dist\2.0.0-rc.1\release\context-dev-windows-amd64.exe search example --dry-run
       - if: runner.os == 'Linux'
         run: node --test scripts/*.test.mjs
+
+  tag:
+    needs: test
+    if: >-
+      github.repository == 'context-dot-dev/context-dev-cli' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      !github.event.deleted && vars.CLI_RELEASE_SIGNER != ''
+    runs-on: ubuntu-latest
+    environment: cli-tag
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    concurrency:
+      group: cli-main-tag
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout: scripts
+      - name: Sign the next patch for the tested main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLI_RELEASE_SIGNER: ${{ vars.CLI_RELEASE_SIGNER }}
+          CLI_RELEASE_KEY: ${{ secrets.CLI_RELEASE_KEY }}
+        run: bash scripts/tag-main

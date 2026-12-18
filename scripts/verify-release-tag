@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Only run this script from main. Both the tag event and the publisher check
+# the exact annotated object, its signed tag name and its direct target.
+set -euo pipefail
+fail() { echo "::error::$1" >&2; exit 1; }
+[[ "$GITHUB_REPOSITORY" == context-dot-dev/context-dev-cli &&
+   "$TAG" =~ ^v2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]] ||
+  fail "Expected an official v2.x.y or v2.x.y-rc.N tag."
+api="repos/$GITHUB_REPOSITORY/git"
+object=$(gh api "$api/ref/tags/$TAG" | jq -er '.object | select(.type == "tag") | .sha')
+main=$(gh api "$api/ref/heads/main" | jq -er '.object | select(.type == "commit") | .sha')
+[[ "$object" =~ ^[0-9a-f]{40}$ && "$main" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid Git object."
+[[ "$main" == "$(git rev-parse HEAD)" && "$object" == "$(git rev-parse "refs/tags/$TAG^{tag}")" ]] ||
+  fail "The tag or main changed after checkout."
+[[ "$GITHUB_SHA" == "$main" || ( "$GITHUB_REF" == "refs/tags/$TAG" && "$GITHUB_SHA" == "$object" ) ]] ||
+  fail "The workflow does not match the tag target."
+annotation=$(gh api "$api/tags/$object")
+jq -e --arg tag "$TAG" --arg sha "$main" '
+  .tag == $tag and .object.type == "commit" and .object.sha == $sha
+' <<< "$annotation" >/dev/null || fail "Expected an annotated tag pointing directly to the current main commit."
+
+if ! jq -e '.verification.verified == true' <<< "$annotation" >/dev/null; then
+  # GitHub recognizes personal signing keys. The machine signer is a separate,
+  # repository-scoped Ed25519 identity pinned outside the checkout.
+  [[ "$TAG" != *-rc.* && "${CLI_RELEASE_SIGNER:-}" =~ ^ssh-ed25519\ [A-Za-z0-9+/]{68}$ ]] ||
+    fail "A verified release signature is required."
+  [[ "$(git cat-file tag "$object" | sed -n '3p')" == "tag $TAG" ]] || fail "Tag name mismatch."
+  signers=$(mktemp)
+  trap 'rm -f "$signers"' EXIT
+  printf 'cli-release %s\n' "$CLI_RELEASE_SIGNER" > "$signers"
+  git -c gpg.openpgp.program=false -c gpg.x509.program=false \
+    -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$object" ||
+    fail "Invalid CLI release signature."
+fi
+echo "tag-object=$object" >> "$GITHUB_OUTPUT"

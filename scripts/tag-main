@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Called only by the main-only cli-tag environment after all CI jobs pass.
+set -euo pipefail
+umask 077
+fail() { echo "::error::$1" >&2; exit 1; }
+[[ "$GITHUB_REPOSITORY" == context-dot-dev/context-dev-cli &&
+   "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main &&
+   "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] ||
+  fail "Expected a tested main push."
+
+# A busy main can advance during CI. Never tag a different, untested commit.
+check_tip() {
+  local tip
+  tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+  [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || fail "Cannot determine the current main commit."
+  if [[ "$tip" != "$GITHUB_SHA" ]]; then
+    echo "A newer main push superseded this run."
+    exit 0
+  fi
+}
+check_tip
+
+tags=$(git tag --list 'v2.*' --sort=-version:refname)
+base=''
+while IFS= read -r candidate; do
+  if [[ "$candidate" =~ ^v2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    base=$candidate
+    break
+  fi
+done <<< "$tags"
+[[ -n "$base" ]] || fail "Bootstrap a signed stable v2 tag first."
+[[ "$(git cat-file -t "refs/tags/$base")" == tag ]] || fail "Expected an annotated stable tag."
+previous=$(git rev-parse "refs/tags/$base^{commit}")
+if [[ "$previous" == "$GITHUB_SHA" ]]; then
+  echo "Already tagged $base. Retry the existing release run if necessary."
+  exit 0
+fi
+git merge-base --is-ancestor "$previous" "$GITHUB_SHA" || fail "Latest stable tag is outside main history."
+patch=${base##*.}
+[[ ${#patch} -le 15 ]] || fail "Patch version outside safe integer range."
+tag="${base%.*}.$((patch + 1))"
+
+# Never persist credentials in the checkout or use a personal signing key.
+[[ -n "${CLI_RELEASE_KEY:-}" && -n "${CLI_RELEASE_SIGNER:-}" ]] ||
+  fail "Both the release key and pinned public signer are required."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+printf '%s\n' "$CLI_RELEASE_KEY" > "$tmp/key"
+unset CLI_RELEASE_KEY
+public=$(ssh-keygen -y -P '' -f "$tmp/key" | cut -d' ' -f1-2)
+[[ "$public" == "$CLI_RELEASE_SIGNER" && "$public" =~ ^ssh-ed25519\ [A-Za-z0-9+/]{68}$ ]] ||
+  fail "Release key does not match the pinned signing identity."
+printf '%s %s\n' cli-release "$public" > "$tmp/signers"
+git -c user.name='Context.dev CLI releases' -c user.email=cli-release@context.dev \
+  -c gpg.format=ssh -c user.signingkey="$tmp/key" tag -s "$tag" "$GITHUB_SHA" -m "Context.dev CLI $tag"
+git -c gpg.ssh.allowedSignersFile="$tmp/signers" verify-tag "$tag"
+
+# Authenticate the GitHub host over HTTPS before using the repository deploy key.
+gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$tmp/known_hosts"
+export GIT_SSH_COMMAND="ssh -F /dev/null -i '$tmp/key' -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$tmp/known_hosts'"
+check_tip
+git -c push.followTags=false push "git@github.com:$GITHUB_REPOSITORY.git" "refs/tags/$tag:refs/tags/$tag"
+echo "Pushed $tag for $GITHUB_SHA."
