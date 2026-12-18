@@ -55,9 +55,9 @@ git -c user.name='Context.dev CLI releases' -c user.email=cli-release@context.de
   -c gpg.format=ssh -c user.signingkey="$tmp/key" tag -s "$tag" "$GITHUB_SHA" -m "Context.dev CLI $tag"
 git -c gpg.ssh.allowedSignersFile="$tmp/signers" verify-tag "$tag"
 
-# Authenticate the GitHub host over HTTPS before using the repository deploy key.
-gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$tmp/known_hosts"
-export GIT_SSH_COMMAND="ssh -F /dev/null -i '$tmp/key' -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$tmp/known_hosts'"
+# Use the short-lived installation token for this push only. A push with
+# GITHUB_TOKEN would suppress the signed-tag workflow.
 check_tip
-git -c push.followTags=false push "git@github.com:$GITHUB_REPOSITORY.git" "refs/tags/$tag:refs/tags/$tag"
+GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+  -c push.followTags=false push "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag:refs/tags/$tag"
 echo "Pushed $tag for $GITHUB_SHA."

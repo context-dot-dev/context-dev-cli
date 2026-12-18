@@ -29,7 +29,7 @@ function fixture(t) {
   git('init','--bare','-q',remote);
   git('config','user.name','Test');
   git('config','user.email','test@example.invalid');
-  git('config','url.'+remote+'.insteadOf','git@github.com:'+repo+'.git');
+  git('config','url.'+remote+'.insteadOf','https://github.com/'+repo+'.git');
   function key(name) {
     const path=join(cwd,name);
     invoke('ssh-keygen','-q','-t','ed25519','-N','','-f',path);
@@ -44,15 +44,14 @@ case "$*" in
   "api repos/$GITHUB_REPOSITORY/git/ref/heads/main --jq .object.sha")
     if [[ -e called && -n "\${MOVE_TO:-}" ]]; then echo "$MOVE_TO"; else echo "$TIP"; fi
     touch called;;
-  "api meta --jq "*) echo "github.com $CLI_RELEASE_SIGNER";;
   "api repos/$GITHUB_REPOSITORY/git/ref/heads/main") echo "$MAIN";;
   "api repos/$GITHUB_REPOSITORY/git/ref/tags/"*) echo "$REF";;
   "api repos/$GITHUB_REPOSITORY/git/tags/"*) echo "$ANNOTATION";;
   *) exit 93;;
 esac
 `,{mode:0o700});
-  const commit = () => {
-    git('commit','--allow-empty','-qm','test');
+  const commit = (message='test') => {
+    git('commit','--allow-empty','-qm',message);
     env.GITHUB_SHA=env.TIP=git('rev-parse','HEAD');
     return env.GITHUB_SHA;
   };
@@ -137,11 +136,29 @@ test('a different tag name, an unsigned tag or a tag off the main lineage fails 
   f.git('update-ref','refs/tags/v2.1.2',f.git('rev-parse','v2.1.1'));
   assert.notEqual(f.check('v2.1.2').status,0);
   f.git('checkout','-q','--orphan','other');
-  f.commit();
+  f.commit('independent root');
   f.git('tag','-a','v2.2.0','-m','other history');
   f.git('checkout','-q','main');
   const r=f.tag({GITHUB_SHA:head,TIP:head});
   assert.notEqual(r.status,0);
   assert.match(r.stderr,/outside main history/);
   assert.equal(f.remoteTags(),'v2.1.1');
+});
+
+test('only successful canonical main pushes can request the release App token', () => {
+  const ci=readFileSync('.github/workflows/ci.yml','utf8');
+  const tagJob=ci.split('\n  tag:\n')[1];
+  assert(tagJob);
+  for (const constraint of [
+    "github.repository == 'context-dot-dev/context-dev-cli'",
+    "github.event_name == 'push'", "github.ref == 'refs/heads/main'",
+    "!github.event.deleted", "vars.CLI_RELEASE_SIGNER != ''",
+    "needs: test", "environment: cli-tag", "id-token: write",
+    "permission-contents: write", "repositories: context-dev-cli",
+    "persist-credentials: false", "steps.app.outputs.token",
+    "secrets.CLI_RELEASE_KEY", "vars.CLI_RELEASE_APP_CLIENT_ID"
+  ]) assert(tagJob.includes(constraint),constraint);
+  assert.match(tagJob,/uses: actions\/create-github-app-token@[a-f0-9]{40}/);
+  assert.doesNotMatch(tagJob,/always\(|private-key:|secrets: inherit/);
+  assert.doesNotMatch(ci.split('\n  tag:\n')[0],/CLI_RELEASE_KEY|id-token: write/);
 });

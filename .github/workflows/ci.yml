@@ -55,6 +55,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      id-token: write
     concurrency:
       group: cli-main-tag
       queue: max
@@ -64,9 +65,16 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           sparse-checkout: scripts
+      - name: Request a short-lived token for this repository
+        id: app
+        uses: actions/create-github-app-token@d10d5b32535d64ff57dd7346793ec670d153bdc8 # v3.5.0-beta, pinned for OIDC
+        with:
+          client-id: ${{ vars.CLI_RELEASE_APP_CLIENT_ID }}
+          repositories: context-dev-cli
+          permission-contents: write
       - name: Sign the next patch for the tested main commit
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           CLI_RELEASE_SIGNER: ${{ vars.CLI_RELEASE_SIGNER }}
           CLI_RELEASE_KEY: ${{ secrets.CLI_RELEASE_KEY }}
         run: bash scripts/tag-main
