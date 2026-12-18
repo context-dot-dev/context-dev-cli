@@ -44,12 +44,22 @@ Use `--dry-run` to preview an action before confirming it. Use `--yes` only for 
 
 ## Upgrade safely
 
-1. Run `which -a context-dev` (Windows: `Get-Command context-dev -All`) and inspect the active version. Keep v1 pinned in scripts that depend on its generated resource commands. There is no automatic rewrite of requests or redirects to unrelated endpoints.
-2. Try v2 with `npx -y @context-dot-dev/cli@latest help --all`. Preview parameters using `--dry-run`. Use a current SDK or the API for resources outside the command list.
-3. Replace `web search` with `search`, `people enrich` with `enrich`, and `web screenshot` with `scrape URL --format screenshot -o FILE`. Replace `--transform` with `--select` for simple fields or pipe `--json` into jq. The CLI does not accept keys on the command line.
-4. If a previous build searched a **local** index, review every script before permitting root search to go online. A detected local-search installation must explicitly opt in per request with `--online` or after the audit with `init --migrate`. Keep old local data and secrets separate. Do not forward private queries.
-5. Uninstall older builds using their original package manager. The installer refuses to overwrite an unmanaged file. Run `init`, then `doctor` from the same terminal or client that will invoke the tool. Check PATH order and start a new agent session.
-6. To roll back, run `setup undo` for any project that opted in, then `uninstall` from the managed executable. Use `--purge` only to also revoke saved sessions. Reinstall your previous pinned version.
+1. **Before uninstalling, renaming files, changing `PATH` or making v2 the default**, audit every caller for local or private queries. Point any script that still needs v1 to a separate, verified v1 binary by absolute path. In v2, `search` sends queries to Context.dev. The warning depends on leftover v1 files and may never appear.
+2. Find installs with `which -a context-dev` or, on Windows, `Get-Command context-dev -All`. Check the active version. Try v2 in isolation with `npx @context-dot-dev/cli@latest help --all` or run a [verified v2 binary](../README.md#without-nodejs) by path with `help --all`. Preview requests with `--dry-run`. Use a current SDK or the API for resources outside the command list.
+3. Update scripts manually. Replace `web search` with `search`, `people enrich` with `enrich`, and `web screenshot` with `scrape URL --format screenshot -o FILE`. Replace `--transform` with `--select` for simple fields or pipe `--json` into jq. The CLI does not accept keys on the command line.
+4. If a file conflicts, check who owns it at `~/.local/bin/context-dev` (`context-dev.exe` on Windows). `--migrate` can replace a recognized v1 link but cannot overwrite unmanaged files. Back up a conflicting standalone Context.dev CLI by renaming it, or remove a conflicting package with its original package manager. Leave unknown files alone.
+5. For a [clean install](../README.md#install), omit `--migrate`. For one public query, use `search QUERY --online`. To migrate, preview the install without changing agent settings.
+
+   ```sh
+   npx @context-dot-dev/cli@latest init --install-only --migrate --dry-run
+   ```
+
+   Without npm, replace `npx @context-dot-dev/cli@latest` with the verified v2 binary’s path. Downloaded [installers](../README.md#without-nodejs) supply `init`, so pass only `--install-only --migrate --dry-run` to `sh install.sh` or `./install.ps1`.
+
+   Review the plan. Remove `--dry-run` and confirm only if you want online search for **all v2 calls, including scripts**. Consent persists after uninstall.
+
+6. Check `PATH` order and run `context-dev doctor` from the terminal or client that will invoke the CLI. After `--install-only`, agent setup is optional. If you run `context-dev setup`, start a new agent session.
+7. To roll back, run `setup undo --scope project` in each opted-in project, then `uninstall` from the managed v2 binary. Add `--purge` only to revoke saved sessions. Rename the standalone backup to its original path or reinstall your pinned v1 release.
 
 ## Agent adapters
 
