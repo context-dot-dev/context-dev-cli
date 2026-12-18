@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/net/idna"
 )
 
 func (a *application) search() *cobra.Command {
@@ -143,18 +144,34 @@ func publicURL(raw string) (string, error) {
 	if e != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Hostname() == "" {
 		return "", invalid("Expected an HTTP(S) URL without embedded credentials")
 	}
-	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	h := u.Hostname()
+	if !strings.Contains(h, ":") {
+		h, e = idna.Lookup.ToASCII(h)
+		if e != nil {
+			return "", invalid("Expected a valid public hostname")
+		}
+		h = strings.ToLower(strings.TrimSuffix(h, "."))
+		if port := u.Port(); port != "" {
+			u.Host = h + ":" + port
+		} else {
+			u.Host = h
+		}
+	}
 	if ip, e := netip.ParseAddr(h); e == nil {
 		ip = ip.Unmap()
 		if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Zone() != "" || netip.MustParsePrefix("100.64.0.0/10").Contains(ip) {
 			return "", invalid("Private addresses cannot be sent to Context.dev")
 		}
 	} else {
-		if !strings.Contains(h, ".") || strings.ContainsAny(h, "[]:") || strings.Contains(h, "..") || strings.Trim(h, "0123456789.") == "" {
+		// Some URL parsers interpret dotted octal, hex and shortened IPv4 as network addresses.
+		// A public DNS name cannot have a numeric final label.
+		last := h[strings.LastIndexByte(h, '.')+1:]
+		if !strings.Contains(h, ".") || strings.ContainsAny(h, "[]:") || strings.Contains(h, "..") || strings.HasPrefix(h, ".") || len(h) > 253 ||
+			strings.Trim(last, "0123456789") == "" || strings.HasPrefix(last, "0x") && strings.Trim(last[2:], "0123456789abcdef") == "" {
 			return "", invalid("Expected a public hostname")
 		}
-		for _, s := range []string{".localhost", ".local", ".internal", ".lan", ".home", ".localdomain", ".corp"} {
-			if strings.HasSuffix(h, s) {
+		for _, s := range []string{"localhost", "local", "internal", "lan", "home", "home.arpa", "localdomain", "corp", "onion"} {
+			if h == s || strings.HasSuffix(h, "."+s) {
 				return "", invalid("Private hostnames cannot be sent to Context.dev")
 			}
 		}
@@ -171,7 +188,7 @@ func publicURL(raw string) (string, error) {
 	}
 	for k := range q {
 		switch strings.ToLower(k) {
-		case "signature", "sig", "x-amz-signature", "x-goog-signature", "token", "access_token", "api_key", "apikey", "key-pair-id", "auth", "password", "secret", "code_verifier":
+		case "signature", "sig", "x-amz-signature", "x-goog-signature", "x-amz-credential", "x-goog-credential", "token", "access_token", "api_key", "api-key", "apikey", "key-pair-id", "auth", "authorization", "password", "secret", "code_verifier", "refresh_token", "id_token", "client_secret":
 			return "", invalid("Remove credentials and signatures from the URL")
 		}
 	}
@@ -396,7 +413,15 @@ func parseStart(s string, end time.Time) (time.Time, error) {
 }
 
 func (a *application) usage() *cobra.Command {
-	c := dataCommand("usage", command("usage", "Check plan, remaining credits, refill and automatic top-up", 0, 0, func(c *cobra.Command, _ []string) error { return a.runData(c.Context(), "usage", object{}, false) }))
+	var balance, filters extras
+	c := dataCommand("usage", command("usage", "Check plan, remaining credits, refill and automatic top-up", 0, 0, func(c *cobra.Command, _ []string) error {
+		p := object{}
+		if err := balance.apply(p); err != nil {
+			return err
+		}
+		return a.runData(c.Context(), "usage", p, false)
+	}))
+	balance.paramsFlag(c)
 	var from, to, since, interval, by string
 	history := dataCommand("history", command("history", "Inspect requests and credits over time", 0, 0, func(c *cobra.Command, _ []string) error {
 		end := a.now().UTC().Truncate(time.Second)
@@ -433,8 +458,12 @@ func (a *application) usage() *cobra.Command {
 			}
 			p["group_by"] = field
 		}
+		if err := filters.apply(p); err != nil {
+			return err
+		}
 		return a.runData(c.Context(), "history", p, false)
 	}))
+	filters.paramsFlag(history)
 	history.Example = "  context-dev usage history --since 7d --by endpoint\n  context-dev usage history --from 2026-10-01 --to 2026-11-01 --json"
 	f := history.Flags()
 	f.StringVar(&from, "from", "", "Start date or timestamp")

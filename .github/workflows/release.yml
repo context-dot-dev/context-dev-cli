@@ -40,6 +40,7 @@ jobs:
           package-manager-cache: false
       - run: |
           ./scripts/test
+          node --test scripts/*.test.mjs
           node scripts/package.mjs "$TAG"
           node scripts/smoke-npx.mjs "$TAG"
           cp packaging/install.sh packaging/install.ps1 "dist/${TAG#v}/release/"

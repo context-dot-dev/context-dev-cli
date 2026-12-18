@@ -29,3 +29,4 @@ jobs:
           name: contract-diff
           path: contract.patch
       - run: go test ./...
+      - run: node --test scripts/contract.test.mjs

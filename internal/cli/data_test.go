@@ -71,6 +71,33 @@ func dry(t *testing.T, a *application, args ...string) object {
 	return obj(decode(t, out)["params"])
 }
 
+func TestLocalPreviewsAndUsageParams(t *testing.T) {
+	isolate(t)
+	a := testApp(t, nil)
+	for _, tc := range []struct {
+		command []string
+		keyless bool
+	}{
+		{[]string{"search", "a query"}, true},
+		{[]string{"search", "a query", "--index", "scholar"}, false},
+		{[]string{"scrape", "example.com"}, true},
+		{[]string{"scrape", "example.com", "--format", "markdown,screenshot"}, false},
+		{[]string{"enrich", "jane@example.com"}, false},
+		{[]string{"usage", "--params", "{}"}, false},
+	} {
+		out, _ := invoke(t, a, 0, append(tc.command, "--profile", "missing", "--agent", "--dry-run")...)
+		if decode(t, out)["anonymous_allowed"] != tc.keyless {
+			t.Fatal(out)
+		}
+	}
+	byPath := `{"group_by":"path"}`
+	if dry(t, a, "usage", "history", "--params", byPath)["group_by"] != "path" {
+		t.Fatal("missing usage filter")
+	}
+	invoke(t, a, 2, "usage", "--params", byPath, "--dry-run")
+	invoke(t, a, 2, "usage", "history", "--by", "key", "--params", byPath, "--dry-run")
+}
+
 func TestOnlyApprovedOperations(t *testing.T) {
 	isolate(t)
 	api := obj(decode(t, string(contract))["operations"])
@@ -152,6 +179,8 @@ func TestRejectBeforeTransport(t *testing.T) {
 		{"search", "x", "--params", `{"query":"another"}`}, {"search", "x", "--params", `{"index":{"unknown":true}}`},
 		{"search", "x", "--urls"}, {"search", "x", "--json", "--jsonl"}, {"search", "x", "--timeout", "0s"},
 		{"scrape", "localhost:3000"}, {"scrape", "http://127.0.0.1/a"}, {"scrape", "http://[::1]/"}, {"scrape", "https://169.254.169.254"},
+		{"scrape", "http://0x7f.0.0.1"}, {"scrape", "http://0x7f.0.0.0x1"}, {"scrape", "http://printer.home.arpa"},
+		{"scrape", "http://１２７。０。０。１"}, {"scrape", "https://host。internal"}, {"scrape", "http://example.com/?refresh_token=test"},
 		{"scrape", "file:///etc/passwd"}, {"scrape", "a.com\nb.com"}, {"scrape", "https://user:pass@example.com"},
 		{"scrape", "https://example.com/?X-Amz-Signature=private"}, {"scrape", "http://dev.internal"},
 		{"scrape", "example.com", "--format", "invalid"}, {"scrape", "example.com", "--format", "json"},
@@ -176,7 +205,7 @@ func TestWireTargetsAndRendering(t *testing.T) {
 	var count atomic.Int32
 	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
 		count.Add(1)
-		if r.Header.Get("User-Agent") != "context-dev-cli/2.0.0-test" {
+		if r.Header.Get("User-Agent") != "ContextDev/CLI 2.0.0-test" {
 			t.Error("missing agent identifier")
 		}
 		if r.URL.Path == "/v1/search" {

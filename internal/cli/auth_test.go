@@ -214,7 +214,31 @@ func TestConcurrentRefreshAndRejectedAccess(t *testing.T) {
 	if calls.Load() != 2 {
 		t.Fatalf("expected one expiry and one 401 refresh, got %d", calls.Load())
 	}
-	invoke(t, a, 3, "usage")
+	_, stderr := invoke(t, a, 3, "usage", "--agent")
+	if obj(decode(t, stderr)["error"])["code"] != "INSUFFICIENT_SCOPE" {
+		t.Fatal(stderr)
+	}
+}
+
+func TestAccountGuidance(t *testing.T) {
+	isolate(t)
+	a := testApp(t, nil)
+	for _, tc := range []struct {
+		args []string
+		hint string
+	}{
+		{[]string{"usage"}, "context-dev login --usage"},
+		{[]string{"usage", "history", "--profile", "work"}, "context-dev login --usage --profile work"},
+		{[]string{"whoami", "--profile", "work"}, "context-dev login --profile work"},
+		{[]string{"usage", "history", "--anonymous"}, "Remove --anonymous"},
+		{[]string{"search", "test", "--index", "news", "--anonymous"}, "Remove --anonymous"},
+	} {
+		stdout, stderr := invoke(t, a, 3, append(tc.args, "--agent")...)
+		f := obj(decode(t, stderr)["error"])
+		if stdout != "" || f["code"] != "AUTH_REQUIRED" || !strings.Contains(stringVal(f["message"]), tc.hint) {
+			t.Fatalf("%v: %s %s", tc.args, stdout, stderr)
+		}
+	}
 }
 
 func TestOAuthRefusesUnexpectedMetadataAndAutomation(t *testing.T) {

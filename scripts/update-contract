@@ -17,9 +17,15 @@ git worktree add --detach "$work/review" FETCH_HEAD
     exit 0
   fi
   git diff --stat -- "$file"
-  go test ./...
   rev=$(git hash-object "$file" | cut -c1-12)
   branch="api/contract-$rev"
+  existing=$(gh pr list --repo "$repo" --base main --head "$branch" --state open --json url --jq '.[0].url // empty')
+  if test -n "$existing"; then
+    echo "Review already open at $existing"
+    exit 0
+  fi
+  go test ./...
+  node --test scripts/contract.test.mjs
   git add -- "$file"
   git commit -m 'chore(api): refresh the public CLI contract'
   git push origin "HEAD:refs/heads/$branch"

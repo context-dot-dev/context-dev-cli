@@ -106,6 +106,36 @@ func TestUnsafeSetupFailsBeforeWrites(t *testing.T) {
 		t.Fatal("removed an edited skill")
 	}
 }
+
+func TestSharedProjectInstructions(t *testing.T) {
+	isolate(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	a := testApp(t, nil)
+	rule := filepath.Join(project, "AGENTS.md")
+	writeTestFile(t, rule, "Keep this file.")
+	args := []string{"setup", "--client", "codex,hermes,openclaw,pi", "--scope", "project", "--yes", "--json"}
+	invoke(t, a, 0, args...)
+	out, _ := invoke(t, a, 0, args...)
+	if decode(t, out)["changed"] != float64(0) || strings.Count(textFile(t, rule), routingRule) != 1 {
+		t.Fatal("expected one stable shared block")
+	}
+	invoke(t, a, 0, "setup", "--client", "opencode", "--scope", "project", "--yes")
+	invoke(t, a, 0, "setup", "undo", "--client", "codex,pi,hermes,openclaw", "--scope", "project", "--yes")
+	if !strings.Contains(textFile(t, rule), routingRule) {
+		t.Fatal("removed the rule while OpenCode still uses it")
+	}
+	invoke(t, a, 0, "setup", "undo", "--scope", "project", "--yes")
+	if textFile(t, rule) != "Keep this file." {
+		t.Fatal("project not restored")
+	}
+	hermes := filepath.Join(project, ".hermes.md")
+	writeTestFile(t, hermes, "Other rules")
+	invoke(t, a, 0, "setup", "--scope", "project", "--client", "hermes", "--yes")
+	if !strings.Contains(textFile(t, hermes), routingRule) || textFile(t, rule) != "Keep this file." {
+		t.Fatal("ignored client-specific instructions")
+	}
+}
 func TestTOMLStrictMCPAndUndo(t *testing.T) {
 	for _, original := range []string{"", "[model]\nweb_search = 'live'\n", "# preferences\nweb_search = 'cached' # keep\n[projects]\n", "web_search = \"disabled\"\n"} {
 		t.Run(original, func(t *testing.T) {
@@ -196,6 +226,15 @@ func TestAtomicRollback(t *testing.T) {
 func TestMCPDiscoveryAndInputBoundary(t *testing.T) {
 	isolate(t)
 	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/search" {
+			var body object
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body["query"] != "battery recycling" ||
+				obj(obj(body["index"])["date"])["from"] != "2026-12-10T00:00:00Z" || r.Header.Get("Authorization") != "" {
+				t.Error("unexpected search request", body)
+			}
+			fmt.Fprint(w, `{"results":[]}`)
+			return
+		}
 		if r.Method != "POST" || r.URL.Path != "/v1/web/scrape" || r.Header.Get("Authorization") != "" {
 			t.Error("unexpected MCP request")
 		}
@@ -205,6 +244,8 @@ func TestMCPDiscoveryAndInputBoundary(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"markdown":{"success":true,"data":"public page"}}`)
 	})
+	t.Setenv("CONTEXT_DEV_API_KEY", "must-be-ignored")
+	a.opts.anonymous = true
 	a.opts.timeout = time.Second
 	client := mcp.NewClient(&mcp.Implementation{Name: "cli-test", Version: "1"}, nil)
 	clientTransport, serverTransport := mcp.NewInMemoryTransports()
@@ -226,10 +267,18 @@ func TestMCPDiscoveryAndInputBoundary(t *testing.T) {
 	}
 	for _, tool := range tools.Tools {
 		switch tool.Name {
-		case "search", "scrape", "enrich":
+		case "search", "scrape":
+			if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+				t.Fatal("anonymous read missing a read-only hint", tool.Name)
+			}
+		case "enrich":
 		default:
 			t.Fatal(tool.Name)
 		}
+	}
+	search, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "search", Arguments: object{"query": "battery recycling", "since": "7d"}})
+	if err != nil || search.IsError {
+		t.Fatal("invalid MCP search", err, search)
 	}
 	for _, args := range []object{{"url": "-"}, {"url": "--help"}, {"url": "http://localhost"}, {"url": "example.com", "params": "@/etc/hosts"}} {
 		r, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "scrape", Arguments: args})
@@ -252,5 +301,25 @@ func TestSchemaMetadata(t *testing.T) {
 	var doc struct{ Commands []object }
 	if json.Unmarshal([]byte(s), &doc) != nil || len(doc.Commands) < 15 {
 		t.Fatal("incomplete schema")
+	}
+	for key := range routes {
+		op, defs, err := operationSchema(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		schemas := obj(defs["schemas"])
+		if key == "usage" && (schemas["ScrapeRequest"] != nil || schemas["OrgUsageResponse"] == nil) {
+			t.Fatal("usage schema includes unrelated fields or lost its response")
+		}
+		raw, err := json.Marshal(object{"operation": op, "components": defs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ref := range strings.Split(string(raw), "#/components/schemas/")[1:] {
+			name, _, _ := strings.Cut(ref, `"`)
+			if schemas[name] == nil {
+				t.Fatalf("%s: unresolved reference to %s", key, name)
+			}
+		}
 	}
 }

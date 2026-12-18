@@ -54,7 +54,11 @@ try{
  assert(existsSync(join(home,'.codex','AGENTS.md')));
  await exec(native,['setup','undo','--yes'],options);
  assert(!existsSync(join(home,'.codex','AGENTS.md')));
- console.log('Verified npm package resolution, argv, exit codes, install, cache removal, native version and undo.');
+ await exec(native,['uninstall','--dry-run'],options);
+ assert(existsSync(native));
+ await exec(native,['uninstall','--yes'],options);
+ assert(!existsSync(native));
+ console.log('Verified npm resolution, argv, exits, installation, cache removal, native version, undo and uninstall.');
 }finally{
  registry.close();
  rmSync(home,{recursive:true,force:true});

@@ -352,7 +352,7 @@ func (a *application) uninstall() *cobra.Command {
 		if current, e := fileHash(p.target); e != nil || current != p.prior {
 			return fmt.Errorf("binary changed during uninstall")
 		}
-		if e = os.Remove(p.target); e != nil {
+		if e = removeExecutable(p.target); e != nil {
 			return e
 		}
 		if e = os.Remove(p.marker); e != nil {

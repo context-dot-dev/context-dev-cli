@@ -13,24 +13,28 @@ const operations = {
   usage: ['get','/org/usage'], history: ['get','/org/usage/history']
 };
 const refs = new Set();
-function project(value) {
-  if (Array.isArray(value)) return value.map(project);
+function project(value, names = false) {
+  if (Array.isArray(value)) return value.map(item => project(item));
   if (!value || typeof value !== 'object') return value;
-  if (value.$ref) {
+  if (!names && value.$ref) {
     if (!/^#\/components\/schemas\/[\w.-]+$/.test(value.$ref)) throw Error('Unsupported reference ' + value.$ref);
     refs.add(value.$ref.split('/').pop());
   }
   return Object.fromEntries(Object.entries(value)
-    .filter(([name]) => !['example','examples','x-stainless-variantName'].includes(name))
-    .map(([k,v]) => [k,project(v)]));
+    .filter(([name]) => names || !['example','examples','x-stainless-variantName'].includes(name))
+    .map(([k,v]) => [k,project(v, !names && ['properties','patternProperties','$defs'].includes(k))]));
 }
 const result = {operations:{}, components:{ schemas:{} }};
 for (const [name,[method,path]] of Object.entries(operations)) {
   const op = spec.paths[path][method];
+  const params = op.parameters ?? [];
+  if (method === 'get' && params.some(p => p.in !== 'query' || !p.name || !p.schema || (p.style && p.style !== 'form'))) {
+    throw Error('Review new parameter serialization for ' + path);
+  }
   const request = method === 'post' ? op.requestBody.content['application/json'].schema : {
     type:'object', additionalProperties:false,
-    properties:Object.fromEntries((op.parameters ?? []).map(p=>[p.name,p.schema])),
-    required:(op.parameters ?? []).filter(p=>p.required).map(p=>p.name)
+    properties:Object.fromEntries(params.map(p=>[p.name,p.schema])),
+    required:params.filter(p=>p.required).map(p=>p.name)
   };
   result.operations[name] = {method:method.toUpperCase(),path, request:project(request),
     response:project(op.responses['200'].content['application/json'].schema)};

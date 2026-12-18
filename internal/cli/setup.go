@@ -123,9 +123,22 @@ func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, erro
 	if kind == "undo" {
 		var result []entry
 		for _, item := range m {
-			if item.Scope == scope && (len(flags.clients) == 0 || slices.Contains(flags.clients, item.Client)) {
-				result = append(result, item)
+			if item.Scope != scope {
+				continue
 			}
+			if len(flags.clients) != 0 {
+				// Several clients can read the same project AGENTS.md. Keep its
+				// one managed block until the last configured client is removed.
+				remaining := slices.DeleteFunc(item.owners(), func(name string) bool {
+					return slices.Contains(flags.clients, name)
+				})
+				if len(remaining) > 0 {
+					item.Client, item.Shared = remaining[0], remaining[1:]
+					m[item.key()] = item
+					continue
+				}
+			}
+			result = append(result, item)
 		}
 		slices.SortFunc(result, func(a, b entry) int { return strings.Compare(a.key(), b.key()) })
 		return result, nil, nil
@@ -419,6 +432,7 @@ func onPath() bool {
 
 func (a *application) probe(ctx context.Context) error {
 	probe := *a
+	probe.check = true
 	probe.opts.anonymous = true
 	probe.opts.profile = ""
 	search, err := probe.request(ctx, "search", object{"query": "Example Domain", "index": object{"id": "web"}, "limit": 1})

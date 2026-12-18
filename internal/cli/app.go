@@ -23,6 +23,7 @@ type application struct {
 	in                             io.Reader
 	out, stderr                    io.Writer
 	interactive, terminal          bool
+	check                          bool
 	version, api, issuer, clientID string
 	http                           *http.Client
 	now                            func() time.Time
@@ -189,15 +190,13 @@ func (a *application) root() *cobra.Command {
 		}
 		result := describe(c)
 		if key := c.Annotations["operation"]; key != "" {
-			var spec struct {
-				Operations map[string]json.RawMessage
-				Components json.RawMessage
-			}
-			if err := json.Unmarshal(contract, &spec); err != nil {
+			operation, components, err := operationSchema(key)
+			if err != nil {
 				return err
 			}
-			result["operation"] = spec.Operations[key]
-			result["components"] = spec.Components
+			result["operation"] = operation
+			result["components"] = components
+			result["preview"] = "--dry-run validates locally and reports anonymous_allowed without reading credentials."
 		}
 		result["version"] = 1
 		result["exit_codes"] = object{"0": "success", "1": "runtime", "2": "invalid input", "3": "authentication or permission", "4": "rate or credit limit", "5": "partial", "130": "interrupted"}
@@ -230,6 +229,40 @@ func (a *application) root() *cobra.Command {
 	root.SetHelpCommand(help)
 	return root
 }
+
+// Include only the transitive closure of references for this operation. A
+// usage query shouldn't consume an agent's budget with every scrape schema.
+func operationSchema(key string) (object, object, error) {
+	var spec object
+	if err := json.Unmarshal(contract, &spec); err != nil {
+		return nil, nil, err
+	}
+	op := obj(obj(spec["operations"])[key])
+	schemas := obj(obj(spec["components"])["schemas"])
+	used := object{}
+	var visit func(any)
+	visit = func(value any) {
+		switch v := value.(type) {
+		case object:
+			if name, ok := strings.CutPrefix(stringVal(v["$ref"]), "#/components/schemas/"); ok {
+				if _, seen := used[name]; !seen {
+					used[name] = schemas[name]
+					visit(used[name])
+				}
+			}
+			for _, child := range v {
+				visit(child)
+			}
+		case []any:
+			for _, child := range v {
+				visit(child)
+			}
+		}
+	}
+	visit(op)
+	return op, object{"schemas": used}, nil
+}
+
 func describe(c *cobra.Command) object {
 	flags := object{}
 	visit := func(f *pflag.Flag) {

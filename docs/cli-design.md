@@ -6,7 +6,7 @@ The v2 interface is intentionally small. Each data command has one operation, re
 |---|---|---|
 | Web search | `context-dev search "robotics"` | POST /search |
 | News, people, companies and papers | `context-dev search "robotics" --index news` | POST /search |
-| Markdown, screenshot, structured extraction | `context-dev scrape example.com --format markdown,images` | POST /web/scrape |
+| Markdown and a screenshot | `context-dev scrape example.com --format markdown,screenshot --json` | POST /web/scrape |
 | Resolve a work email | `context-dev enrich jane@example.com` | POST /people/enrich |
 | Account usage and history | `context-dev usage` and `context-dev usage history` | GET /org/usage and GET /org/usage/history |
 
@@ -27,9 +27,12 @@ The v2 interface is intentionally small. Each data command has one operation, re
 | `codex` | Agent skills | AGENTS.md | Yes |
 | `cursor` | Cursor skills | Project rule | Yes |
 | `gemini` | Gemini skills | GEMINI.md | Yes |
-| `opencode` | OpenCode skills | Personal AGENTS.md | Yes |
-| `pi` | Pi skills | Personal AGENTS.md | No |
+| `opencode` | OpenCode skills | Personal or project AGENTS.md | Yes |
+| `pi` | Pi skills | Personal or project AGENTS.md | No |
 | `copilot`, `windsurf` | Client skills | Skill only | Yes |
-| `hermes`, `openclaw` | Client skills | Skill only | No |
+| `hermes` | Hermes skills | Project AGENTS.md or existing project .hermes.md / HERMES.md | No |
+| `openclaw` | OpenClaw skills | Project AGENTS.md in the agent workspace | No |
+
+For stronger routing with Hermes or OpenClaw, run `context-dev setup --scope project --client hermes` or `context-dev setup --scope project --client openclaw` in the active workspace. Review the diff before sharing it. Clients that read the same AGENTS.md share one block. Uninstalling one preference keeps the block until you undo the last client.
 
 Client versions vary. A file in place does not prove the agent loaded it. After setup, ask the agent to read a known URL and inspect the tool trace. A direct page read should call `context-dev scrape` once. An offline rewrite should use no web tools. See [routing tests](agent-routing-evals.md).

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -96,9 +97,13 @@ type extras struct {
 	zdr    bool
 }
 
+func (x *extras) paramsFlag(c *cobra.Command) {
+	c.Flags().StringVar(&x.params, "params", "", "Additional request fields as a JSON object or @file, validated against the bundled schema")
+}
+
 func (x *extras) flags(c *cobra.Command) {
+	x.paramsFlag(c)
 	f := c.Flags()
-	f.StringVar(&x.params, "params", "", "Additional request fields as a JSON object or @file, validated against the bundled schema")
 	f.StringSliceVar(&x.tags, "tag", nil, "Request labels (repeatable)")
 	f.BoolVar(&x.zdr, "zdr", false, "Require zero data retention")
 }
@@ -188,9 +193,18 @@ func (a *application) runData(ctx context.Context, name string, params object, u
 	if err := validate(name, params); err != nil {
 		return err
 	}
+	r := routes[name]
+	if r.method == "GET" {
+		for k, v := range params {
+			switch v.(type) {
+			case string, bool, float64:
+			default:
+				return invalid("Unsupported query field %q. Expected a string, number or boolean", k)
+			}
+		}
+	}
 	if a.opts.dryRun {
-		r := routes[name]
-		return json.NewEncoder(a.out).Encode(object{"method": r.method, "path": r.path, "params": params})
+		return json.NewEncoder(a.out).Encode(object{"method": r.method, "path": r.path, "params": params, "anonymous_allowed": keyless(name, params)})
 	}
 	// Reserve a new path before billing. Never overwrite an existing file or symlink.
 	var file *os.File
@@ -256,7 +270,9 @@ func keyless(name string, p object) bool {
 	case "search":
 		idx := obj(p["index"])
 		limit, _ := p["limit"].(int)
-		return idx["id"] == "web" && idx["highlights"] == nil && limit <= 10 && p["zdr"] == nil && p["policies"] == nil
+		return idx["id"] == "web" && limit > 0 && limit <= 10 &&
+			onlyFields(p, "index", "limit", "query", "timeoutOpts", "tags") &&
+			onlyFields(idx, "id", "includeDomains", "excludeDomains", "date", "languages")
 	case "scrape":
 		for k, v := range obj(p["formats"]) {
 			if v == true && k != "html" && k != "markdown" && k != "parse" {
@@ -265,7 +281,11 @@ func keyless(name string, p object) bool {
 		}
 		for k := range p {
 			switch k {
-			case "url", "formats", "markdownParams", "timeoutOpts", "tags":
+			case "url", "formats", "timeoutOpts", "tags":
+			case "markdownParams":
+				if !onlyFields(obj(p[k]), "includeLinks", "includeImages", "inlineImages", "sourcePreference") {
+					return false
+				}
 			case "maxAgeMs":
 				switch n := p[k].(type) {
 				case int64:
@@ -280,12 +300,15 @@ func keyless(name string, p object) bool {
 					return false
 				}
 			case "sharedParams":
-				for field := range obj(p[k]) {
-					switch field {
-					case "mainContentOnly", "dismissCookies", "dismissPopups", "settleAnimations", "includeSelectors", "excludeSelectors", "includeFrames", "parsers":
-					default:
-						return false
-					}
+				shared := obj(p[k])
+				parsers := obj(shared["parsers"])
+				pdf := obj(parsers["pdf"])
+				if !onlyFields(shared, "mainContentOnly", "dismissCookies", "dismissPopups", "settleAnimations", "includeSelectors", "excludeSelectors", "includeFrames", "parsers") ||
+					!onlyFields(parsers, "pdf") || !onlyFields(pdf, "startPage", "endPage", "ocr") ||
+					shared["dismissCookies"] == false ||
+					(shared["includeFrames"] != nil && shared["includeFrames"] != false && shared["includeFrames"] != "auto") ||
+					(pdf["ocr"] != nil && pdf["ocr"] != "off") {
+					return false
 				}
 			case "parseParams":
 				if obj(p[k])["type"] == "prebuilt" {
@@ -300,6 +323,15 @@ func keyless(name string, p object) bool {
 	return false
 }
 
+func onlyFields(params object, fields ...string) bool {
+	for name := range params {
+		if !slices.Contains(fields, name) {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *application) request(ctx context.Context, name string, p object) (object, error) {
 	r, ok := routes[name]
 	if !ok {
@@ -308,18 +340,26 @@ func (a *application) request(ctx context.Context, name string, p object) (objec
 	if os.Getenv("CONTEXT_DEV_BASE_URL") != "" && strings.TrimRight(os.Getenv("CONTEXT_DEV_BASE_URL"), "/") != a.api {
 		return nil, invalid("A custom CONTEXT_DEV_BASE_URL is set. Unset it before using the public API.")
 	}
+	usage := name == "usage" || name == "history"
 	cred, e := a.credential(ctx, false, "")
 	if e != nil {
+		var f *failure
+		if usage && errors.As(e, &f) && f.Code == "AUTH_REQUIRED" {
+			return nil, a.usageAuth(f.Code)
+		}
 		return nil, e
 	}
 	if cred.Token == "" && !keyless(name, p) {
-		if name == "usage" || name == "history" {
-			return nil, usageAuth()
+		if usage {
+			return nil, a.usageAuth("AUTH_REQUIRED")
+		}
+		if a.opts.anonymous {
+			return nil, problem(3, "AUTH_REQUIRED", "These options require an account. No request was sent. Remove --anonymous only if you intend to use account credits.")
 		}
 		return nil, signIn("These options require an account.")
 	}
-	if cred.Source == "oauth" && (name == "usage" || name == "history") && !containsScope(cred.Scope, "logs:read") {
-		return nil, usageAuth()
+	if cred.Source == "oauth" && usage && !containsScope(cred.Scope, "logs:read") {
+		return nil, a.usageAuth("INSUFFICIENT_SCOPE")
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		data, status, err := a.send(ctx, r, p, cred.Token)
@@ -337,8 +377,17 @@ func (a *application) request(ctx context.Context, name string, p object) (objec
 	}
 	return nil, signIn("Session expired.")
 }
-func usageAuth() error {
-	return problem(3, "INSUFFICIENT_SCOPE", "Usage needs logs:read, which also grants access to request logs. Run context-dev login --usage or use a scoped API key.")
+func (a *application) usageAuth(code string) error {
+	hint := "Run context-dev login --usage"
+	if a.opts.profile != "" {
+		hint += " --profile " + a.opts.profile
+	} else {
+		hint += " or use a scoped API key"
+	}
+	if a.opts.anonymous {
+		hint = "Remove --anonymous. " + hint
+	}
+	return problem(3, code, "Usage needs logs:read, which also grants access to request logs. "+hint+".")
 }
 
 func (a *application) send(ctx context.Context, r route, p object, token string) (object, int, error) {
@@ -349,7 +398,7 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 	if r.method == "GET" {
 		q := url.Values{}
 		for k, v := range p {
-			q.Set(k, stringVal(v))
+			q.Set(k, fmt.Sprint(v))
 		}
 		if len(q) > 0 {
 			endpoint += "?" + q.Encode()
@@ -366,7 +415,12 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 		return nil, 0, e
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "context-dev-cli/"+a.version)
+	// Preserve the API's existing CLI attribution and exclude init/doctor from usage metrics.
+	client := "ContextDev/CLI "
+	if a.check {
+		client = "ContextDev/CLI-Check "
+	}
+	req.Header.Set("User-Agent", client+a.version)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

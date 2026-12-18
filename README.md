@@ -2,6 +2,8 @@
 
 Search the live web, read a public page or enrich one professional profile. Use the same commands from a terminal, a script or a coding agent.
 
+These commands target v2. See [releases](https://github.com/context-dot-dev/context-dev-cli/releases) for availability. To try a checkout before publication, run `./scripts/build` and `./context-dev help --all`.
+
 ## Try it without signing in
 
 ```sh
@@ -17,7 +19,7 @@ Basic web search (up to ten results without highlights) and basic Markdown or HT
 npx -y @context-dot-dev/cli@latest init
 ```
 
-Requires Node.js 20 or newer for the launcher. Review the setup plan, including the agents it detected. The installed native executable works independently of npm. Restart your agent and ask a normal question about a public page. No shell profile is edited. If needed, add `~/.local/bin` to your PATH.
+Requires Node.js 20 or newer for the launcher. Review the setup plan, including the agents it detected. The installed native executable works independently of npm. Add `--browser` to include browser sign-in. Restart your agent and ask a normal question about a public page. No shell profile is edited. If needed, add `~/.local/bin` to your PATH.
 
 | Other installation paths | Command |
 |---|---|
@@ -81,7 +83,7 @@ context-dev help --all
 
 `--agent` returns bounded JSON without prompts. `--json` preserves full output. The envelope contains `version`, `data` and `meta`. Check `meta.partial`, `meta.truncated` and `meta.next_cursor`. JSONL emits one record per result. Diagnostics go to stderr. Exit 0 means success (including no matches), 1 runtime failure, 2 bad input, 3 login or permission failure, 4 quota or rate limit, 5 partial output, and 130 interruption.
 
-Use `--params @request.json` for additional fields in a supported request. CLI flags take exclusive ownership of the fields they set. Use `--dry-run` to see the validated body before sending it. Do not pass secrets in command arguments or URLs. Read [the CLI guide](https://docs.context.dev/install-cli) and the [v2 migration notes](docs/cli-design.md).
+Use `--params @request.json` for additional fields in a supported request. CLI flags take exclusive ownership of the fields they set. Use `--dry-run` to validate the request locally and check `anonymous_allowed` without loading credentials. Do not pass secrets in command arguments or URLs. Read [the CLI guide](https://docs.context.dev/install-cli) and the [v2 migration notes](docs/cli-design.md).
 
 ## Development
 

@@ -144,7 +144,7 @@ func (a *application) credential(ctx context.Context, force bool, previous strin
 	}
 	if _, e = os.Stat(marker); errors.Is(e, fs.ErrNotExist) {
 		if a.opts.profile != "" {
-			return session{}, signIn("Profile not found.")
+			return session{}, problem(3, "AUTH_REQUIRED", "Profile not found. Run context-dev login --profile "+name+".")
 		}
 		return session{Source: "anonymous"}, nil
 	} else if e != nil {
