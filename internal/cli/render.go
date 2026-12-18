@@ -19,10 +19,23 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 	var single string
 	var problems = object{}
 	switch name {
-	case "search", "history":
-		key := "results"
+	case "search", "history", "map", "crawl", "batches", "batchResults", "monitors", "allChanges", "monitorChanges", "allRuns", "monitorRuns", "monitorUsage", "profiles", "logs", "webhooks", "webhookAttempts":
+		key := "data"
+		switch name {
+		case "search", "crawl":
+			key = "results"
+		case "map":
+			key = "urls"
+		}
+		for _, field := range []string{"has_more", "page", "limit", "total_credits", "domain", "batch_status"} {
+			if val, ok := v[field]; ok {
+				meta[field] = val
+			}
+		}
+		if name == "crawl" {
+			meta["crawl"] = v["metadata"]
+		}
 		if name == "history" {
-			key = "data"
 			for _, k := range []string{"from", "to", "interval", "total_credits_used", "total_request_count"} {
 				meta[k] = v[k]
 			}
@@ -33,11 +46,94 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 			return false, badResponse(key)
 		}
 		for _, r := range list {
-			if obj(r) == nil {
+			entry := obj(r)
+			if entry == nil {
 				return false, badResponse(key)
+			}
+			switch name {
+			case "crawl":
+				details := obj(entry["metadata"])
+				if stringVal(details["url"]) == "" {
+					return false, badResponse("metadata.url")
+				}
+				entry["url"] = details["url"]
+				if details["success"] == false {
+					partial = true
+				}
+			case "map":
+				if stringVal(entry["url"]) == "" {
+					return false, badResponse("url")
+				}
+			case "monitors":
+				hideWebhook(entry)
+			case "webhooks", "webhookAttempts":
+				hideDestination(entry)
+			case "batchResults":
+				if entry["status"] == "error" || obj(entry["result"])["isPartial"] == true {
+					partial = true
+				}
+			case "logs":
+				delete(entry, "input")
+				delete(entry, "response")
 			}
 		}
 		data = list
+	case "answer":
+		sources, ok := v["sources"].([]any)
+		if obj(v["json_content"]) == nil || !ok {
+			return false, badResponse("json_content or sources")
+		}
+		data = object{"answer": v["json_content"], "sources": sources}
+	case "brand":
+		if obj(v["brand"]) == nil {
+			return false, badResponse("brand")
+		}
+		data = v["brand"]
+	case "logGet":
+		entry := obj(v["data"])
+		if entry == nil {
+			return false, badResponse("data")
+		}
+		if !a.opts.includeBody {
+			delete(entry, "input")
+			delete(entry, "response")
+			delete(entry, "user_agent")
+			data = entry
+		} else {
+			data = redact(entry)
+		}
+	case "batchSubmit", "batchGet", "batchCancel", "batchDelete", "monitorCreate", "monitorGet", "monitorUpdate", "monitorDelete", "monitorRun", "monitorRunGet", "monitorChange", "monitorRotate", "monitorLimits", "webhookGet", "webhookRetry", "feedback":
+		field := "id"
+		switch name {
+		case "feedback":
+			field = "feedback_id"
+		case "monitorRun":
+			field = "run_id"
+		case "monitorLimits":
+			field = "monitors_used"
+		case "webhookGet":
+			hideDestination(v)
+			hideDestination(obj(v["last_attempt"]))
+		case "monitorGet", "monitorCreate", "monitorUpdate", "monitorRotate":
+			hideWebhook(v)
+		case "batchSubmit":
+			delete(v, "webhook_secret")
+			if invalid, _ := v["invalid_urls"].([]any); len(invalid) > 0 {
+				partial = true
+			}
+		case "batchGet":
+			// The links grant temporary access to private batch results. The
+			// CLI has a paginated results reader, so omit bearer URLs.
+			files, _ := obj(v["results"])["files"].([]any)
+			for _, file := range files {
+				delete(obj(file), "url")
+			}
+		}
+		if v[field] == nil {
+			return false, badResponse(field)
+		}
+		delete(v, "key_metadata")
+		data = v
 	case "scrape":
 		record := object{"url": params["url"]}
 		if s := stringVal(v["url"]); s != "" {
@@ -154,7 +250,7 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 				return false, err
 			}
 		}
-		if partial || meta["truncated"] == true || meta["extraction_truncated"] == true {
+		if partial || meta["truncated"] == true || meta["extraction_truncated"] == true || (meta["has_more"] == true && !a.opts.follow && !a.opts.all) {
 			if e := json.NewEncoder(a.stderr).Encode(object{"meta": meta}); e != nil {
 				return false, e
 			}
@@ -176,6 +272,12 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 		return partial, pretty(w, data)
 	}
 	switch name {
+	case "map", "crawl", "batches", "logs", "monitors", "monitorRuns", "allRuns", "monitorChanges", "allChanges", "monitorUsage", "profiles", "webhooks", "webhookAttempts", "batchResults":
+		return partial, a.printList(w, name, list, meta)
+	case "answer":
+		return partial, printAnswer(w, obj(data))
+	case "brand":
+		return partial, printBrand(w, obj(data))
 	case "search":
 		for i, item := range list {
 			r := obj(item)
@@ -336,9 +438,26 @@ func trimText(v any, budget *int) bool {
 	case object:
 		keys := make([]string, 0, len(x))
 		for k := range x {
-			if k != "url" {
-				keys = append(keys, k)
+			// Preserve source links and short resource identifiers, not
+			// arbitrary extracted documents that happen to use these names.
+			switch k {
+			case "url":
+				if s := stringVal(x[k]); len(s) <= 8192 && (strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")) {
+					continue
+				}
+			case "id", "request_id", "monitor_id", "run_id", "change_id", "feedback_id":
+				if resourceID.MatchString(stringVal(x[k])) {
+					continue
+				}
+			case "sources":
+				if urls, ok := x[k].([]any); ok && len(urls) <= 100 && !slices.ContainsFunc(urls, func(raw any) bool {
+					s := stringVal(raw)
+					return len(s) > 8192 || (!strings.HasPrefix(s, "https://") && !strings.HasPrefix(s, "http://"))
+				}) {
+					continue
+				}
 			}
+			keys = append(keys, k)
 		}
 		slices.Sort(keys)
 		for _, k := range keys {

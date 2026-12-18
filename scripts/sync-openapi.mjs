@@ -8,14 +8,12 @@ const spec = source ? JSON.parse(await readFile(source,'utf8')) : await (async (
   return response.json();
 })();
 if (!spec.openapi?.startsWith('3.1.')) throw Error('Expected OpenAPI 3.1');
-const operations = {
-  search: ['post','/search'], scrape: ['post','/web/scrape'], enrich: ['post','/people/enrich'],
-  usage: ['get','/org/usage'], history: ['get','/org/usage/history']
-};
+const operations = JSON.parse(await readFile(new URL('../internal/cli/routes.json',import.meta.url),'utf8'));
 const refs = new Set();
 function project(value, names = false) {
   if (Array.isArray(value)) return value.map(item => project(item));
   if (!value || typeof value !== 'object') return value;
+  if (!names && (value.$id || value.$dynamicRef || value.$recursiveRef)) throw Error('Review schema reference scope');
   if (!names && value.$ref) {
     if (!/^#\/components\/schemas\/[\w.-]+$/.test(value.$ref)) throw Error('Unsupported reference ' + value.$ref);
     refs.add(value.$ref.split('/').pop());
@@ -25,19 +23,42 @@ function project(value, names = false) {
     .map(([k,v]) => [k,project(v, !names && ['properties','patternProperties','$defs'].includes(k))]));
 }
 const result = {operations:{}, components:{ schemas:{} }};
-for (const [name,[method,path]] of Object.entries(operations)) {
-  const op = spec.paths[path][method];
-  const params = op.parameters ?? [];
-  if (method === 'get' && params.some(p => p.in !== 'query' || !p.name || !p.schema || (p.style && p.style !== 'form'))) {
-    throw Error('Review new parameter serialization for ' + path);
-  }
-  const request = method === 'post' ? op.requestBody.content['application/json'].schema : {
+function parameterSchema(params) {
+  return {
     type:'object', additionalProperties:false,
     properties:Object.fromEntries(params.map(p=>[p.name,p.schema])),
     required:params.filter(p=>p.required).map(p=>p.name)
   };
-  result.operations[name] = {method:method.toUpperCase(),path, request:project(request),
-    response:project(op.responses['200'].content['application/json'].schema)};
+}
+function parameter(p) {
+  if (!p.$ref) return p;
+  if (!/^#\/components\/parameters\/[\w.-]+$/.test(p.$ref)) throw Error('Unsupported parameter reference');
+  return spec.components.parameters[p.$ref.split('/').pop()];
+}
+for (const [name,{method,path}] of Object.entries(operations)) {
+  const item = spec.paths[path];
+  const op = item?.[method.toLowerCase()];
+  if (!op || op.deprecated) throw Error('Review missing or deprecated operation '+name);
+  const params = [...(item.parameters ?? []), ...(op.parameters ?? [])].map(parameter);
+  const ids = params.filter(p=>p.in==='path');
+  const query = params.filter(p=>p.in==='query');
+  const headers = params.filter(p=>p.in==='header' && ['batchSubmit','webhookRetry'].includes(name) &&
+    p.name==='Idempotency-Key' && !p.required && p.schema?.type==='string');
+  const pathKeys = [...path.matchAll(/\{(\w+)\}/g)].map(m=>m[1]);
+  if (ids.length!==pathKeys.length || pathKeys.some(k=>!ids.some(p=>p.name===k && p.required && (!p.style||p.style==='simple'))) ||
+      new Set(params.map(p=>p.name)).size!==params.length || params.some(p=>!p.name || !p.schema) ||
+      params.length!==ids.length+query.length+headers.length || (method!=='GET'&&query.length) ||
+      query.some(p=>p.style && p.style!=='form' && !(name==='map' && ['customProxy','timeoutOpts'].includes(p.name) && p.style==='deepObject'))) {
+    throw Error('Review new parameter serialization for ' + path);
+  }
+  const body = op.requestBody?.content?.['application/json']?.schema;
+  if (op.requestBody && (!body || method==='GET' || method==='DELETE')) throw Error('Review new request body for '+path);
+  const success = Object.keys(op.responses).find(status=>/^2\d\d$/.test(status));
+  const response = op.responses[success]?.content?.['application/json']?.schema;
+  if (!response) throw Error('Review success response for '+path);
+  result.operations[name] = {method,path, ...(ids.length?{path_params:project(parameterSchema(ids))}:{}),
+    ...(headers.length?{headers:project(parameterSchema(headers))}:{}),
+    request:project(body ?? parameterSchema(query)),response:project(response)};
 }
 const definitions = new Map();
 for (const name of refs) {

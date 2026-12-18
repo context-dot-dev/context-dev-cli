@@ -7,7 +7,7 @@ The public OpenAPI document supplies validation and schema discovery. The handwr
 1. After the public spec is available, run `./scripts/update-contract` from a clone with the canonical origin. It uses Go, Node.js, Git and an authenticated GitHub CLI. It fetches main, works in a separate checkout, tests the updated projection and opens a PR changing only `internal/cli/contract.json`. An identical contract is a no-op. If a PR for that contract is open, the script returns its URL.
 2. To preview a server branch locally, run `node scripts/sync-openapi.mjs /path/to/public-openapi.json`. Without a path this reads the [public contract](https://docs.context.dev/openapi.json). The manual **Review public OpenAPI changes** workflow also produces a patch without repository write access.
 3. Inspect the contract diff, including enums, required fields, nullability and response wrappers. Use `--params @file.json` for additional body fields and scalar usage query parameters once the updated contract ships. A local preview includes `anonymous_allowed`. Keep new paid options out of the anonymous allowlist. The client validates the combined request before dispatch. Unknown keys and duplicate flag fields must fail locally when the contract forbids them.
-4. For a common option, add a named flag and example in `internal/cli/data.go`, review free versus authenticated behavior in `request.go`, and add a dry-run and wire test. Give complex query parameters a dedicated encoder and tests before exposing them. New response shapes require a rendering test. Adding an endpoint requires a deliberate change to the allowlist and tests.
+4. For a common option, add a named flag and example in the corresponding command file, review access in `permissions.go`, anonymous eligibility in `request.go`, and prices in `budget.go`, and add a dry-run and wire test. Give complex query parameters a dedicated encoder and tests before exposing them. New response shapes require a rendering test. Adding an endpoint requires an explicit method and path in `internal/cli/routes.json`. Both the projector and the Go binary read this file. The generated document never controls where credentials are sent. Add a route test to `TestWorkflowRoutes`, check its permission and cost, and protect every action with confirmation. Review newly priced fields before accepting a contract sync.
 5. Run `./scripts/test`, `node --test scripts/*.test.mjs` and test the examples. The contract test compiles two copies of the CLI and verifies new JSON and query fields, unchanged help, validation errors and rejection of unrelated endpoints. A breaking contract change should be reviewed manually even if unit tests pass. Revisit the agent skill and docs whenever behavior changes.
 
 ## Rehearse an install
@@ -15,8 +15,8 @@ The public OpenAPI document supplies validation and schema discovery. The handwr
 Use an unused version in a clean checkout. This local smoke test needs no public OAuth ID. It serves the tarballs on loopback and runs npx with a disposable cache and home directory. It does not publish anything.
 
 ```sh
-node scripts/package.mjs 2.0.0-rc.1 --local
-node scripts/smoke-npx.mjs 2.0.0-rc.1
+node scripts/package.mjs 2.1.0-rc.1 --local
+node scripts/smoke-npx.mjs 2.1.0-rc.1
 ```
 
 To test all six platform packages, supply the public OAuth client ID and omit `--local`. Check the binary digests against `dist/VERSION/release/checksums.txt`. Test actual sign-in, refresh, revocation and [agent routing](agent-routing-evals.md) before promoting a candidate. Never publish local builds.

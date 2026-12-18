@@ -79,7 +79,7 @@ func TestBrowserOAuth(t *testing.T) {
 			if len(verifier) < 43 || base64.RawURLEncoding.EncodeToString(hash[:]) != authorize.Get("code_challenge") {
 				t.Error("PKCE mismatch")
 			}
-			fmt.Fprint(w, `{"token_type":"Bearer","access_token":"opaque-access","refresh_token":"opaque-refresh","expires_in":3600,"scope":"data:execute profile logs:read","organization_id":"org-id","user":{"email":"test@example.com","email_verified":true}}`)
+			fmt.Fprint(w, `{"token_type":"Bearer","access_token":"opaque-access","refresh_token":"opaque-refresh","expires_in":3600,"scope":"data:execute profile logs:read batches:write monitors:read","organization_id":"org-id","user":{"email":"test@example.com","email_verified":true}}`)
 		case "/v1/org/usage":
 			if r.Header.Get("Authorization") != "Bearer opaque-access" {
 				t.Error("missing OAuth bearer")
@@ -105,7 +105,7 @@ func TestBrowserOAuth(t *testing.T) {
 		mu.Lock()
 		authorize = u.Query()
 		mu.Unlock()
-		if u.Path != "/oauth2/authorize" || authorize.Get("code_challenge_method") != "S256" || len(authorize.Get("state")) < 32 || authorize.Get("audience") != "https://api.context.dev/" || !strings.Contains(authorize.Get("scope"), "logs:read") {
+		if u.Path != "/oauth2/authorize" || authorize.Get("code_challenge_method") != "S256" || len(authorize.Get("state")) < 32 || authorize.Get("audience") != "https://api.context.dev/" || authorize.Get("scope") != "data:execute profile logs:read batches:write monitors:read" {
 			t.Fatal("incorrect authorization request")
 		}
 		redirect := authorize.Get("redirect_uri")
@@ -124,7 +124,7 @@ func TestBrowserOAuth(t *testing.T) {
 		}
 		return nil
 	}
-	raw, stderr := invoke(t, a, 0, "login", "--usage", "--profile", "work")
+	raw, stderr := invoke(t, a, 0, "login", "--usage", "--profile", "work", "--batches", "write", "--monitors", "read")
 	if !strings.Contains(stderr, "logs") || !strings.Contains(raw, "org-id") {
 		t.Fatal(raw, stderr)
 	}
