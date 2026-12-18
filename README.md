@@ -2,7 +2,7 @@
 
 Search the live web, read a public page or enrich one professional profile. Use the same commands from a terminal, a script or a coding agent.
 
-These commands target v2. See [releases](https://github.com/context-dot-dev/context-dev-cli/releases) for availability. To try a checkout before publication, run `./scripts/build` and `./context-dev help --all`.
+These commands use [v2](https://github.com/context-dot-dev/context-dev-cli/releases). For a local build, run `./scripts/build` and `./context-dev help --all`.
 
 ## Try it without signing in
 

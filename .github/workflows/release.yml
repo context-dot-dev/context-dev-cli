@@ -1,4 +1,5 @@
 name: Publish native CLI
+run-name: Publish native CLI ${{ inputs.tag }}
 on:
   workflow_dispatch:
     inputs:

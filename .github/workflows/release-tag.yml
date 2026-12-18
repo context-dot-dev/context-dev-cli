@@ -1,0 +1,38 @@
+name: Queue a signed CLI release
+run-name: Queue ${{ github.ref_name }}
+on:
+  push:
+    tags: ['v2.*']
+permissions: {}
+jobs:
+  dispatch:
+    if: github.repository == 'context-dot-dev/context-dev-cli' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      # Do not check out or execute the tagged source here. Both publishing
+      # environments only accept main. The publisher verifies the tag again.
+      - name: Validate the signed tag and queue release.yml on main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1" >&2; exit 1; }
+          [[ "$TAG" =~ ^v2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]] || \
+            fail "Expected v2.x.y or v2.x.y-rc.N"
+          api="repos/$GITHUB_REPOSITORY/git"
+          object=$(gh api "$api/ref/tags/$TAG" | jq -er '.object | select(.type == "tag") | .sha') || \
+            fail "Expected an annotated release tag."
+          main=$(gh api "$api/ref/heads/main" | jq -er '.object | select(.type == "commit") | .sha')
+          [[ "$object" =~ ^[0-9a-f]{40}$ && "$main" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid Git object."
+          [[ "$GITHUB_SHA" == "$object" || "$GITHUB_SHA" == "$main" ]] || fail "The pushed ref has changed."
+          gh api "$api/tags/$object" | jq -e --arg tag "$TAG" --arg sha "$main" '
+            .tag == $tag and .verification.verified == true and
+            .object.type == "commit" and .object.sha == $sha' >/dev/null || \
+            fail "Push a verified signed tag pointing directly to the current main commit."
+          gh workflow run release.yml -R "$GITHUB_REPOSITORY" --ref main -f "tag=$TAG" -f npm=true
