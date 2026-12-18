@@ -1,0 +1,333 @@
+package cli
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+// Keep pagination and credit information even when --select trims the data.
+func (a *application) render(w io.Writer, name string, params, v object, urls bool) (bool, error) {
+	meta := object{"request_id": v["request_id"], "credits_used": obj(v["key_metadata"])["credits_consumed"], "credits_remaining": obj(v["key_metadata"])["credits_remaining"], "next_cursor": v["next_cursor"], "truncated": false}
+	partial := v["isPartial"] == true || v["partial"] == true
+	var data any
+	var list []any
+	var single string
+	var problems = object{}
+	switch name {
+	case "search", "history":
+		key := "results"
+		if name == "history" {
+			key = "data"
+			for _, k := range []string{"from", "to", "interval", "total_credits_used", "total_request_count"} {
+				meta[k] = v[k]
+			}
+		}
+		var ok bool
+		list, ok = v[key].([]any)
+		if !ok {
+			return false, badResponse(key)
+		}
+		for _, r := range list {
+			if obj(r) == nil {
+				return false, badResponse(key)
+			}
+		}
+		data = list
+	case "scrape":
+		record := object{"url": params["url"]}
+		if s := stringVal(v["url"]); s != "" {
+			record["url"] = s
+		}
+		if info := obj(v["metadata"]); info != nil && !a.opts.agent {
+			record["metadata"] = info
+		}
+		for k, enabled := range obj(params["formats"]) {
+			if enabled != true {
+				continue
+			}
+			if single == "" {
+				single = k
+			} else {
+				single = "multiple"
+			}
+			field := k
+			if k == "parse" {
+				field = "parsed"
+			}
+			wrapper := obj(v[field])
+			if wrapper["success"] != true || wrapper["data"] == nil {
+				problems[k] = object{"code": wrapper["error_code"], "message": wrapper["message"]}
+				partial = true
+				continue
+			}
+			record[k] = wrapper["data"]
+		}
+		if single == "" {
+			return false, badResponse("formats")
+		}
+		if len(problems) > 0 {
+			meta["errors"] = problems
+		}
+		data = record
+	case "enrich":
+		if v["match"] == nil {
+			return false, badResponse("match")
+		}
+		data = v["match"]
+	case "usage":
+		if v["credits_remaining"] == nil {
+			return false, badResponse("credits_remaining")
+		}
+		data = v
+	default:
+		return false, invalid("Unknown output type")
+	}
+	meta["partial"] = partial
+	if urls {
+		for _, item := range list {
+			s := stringVal(obj(item)["url"])
+			if s == "" || strings.ContainsAny(s, "\r\n") {
+				return false, badResponse("url")
+			}
+			if _, e := fmt.Fprintln(w, clean(s)); e != nil {
+				return false, e
+			}
+		}
+		return partial, nil
+	}
+	if a.opts.selectFields != "" {
+		selectRecord := func(item any) object {
+			record := object{}
+			for _, key := range strings.Split(a.opts.selectFields, ",") {
+				key = strings.TrimSpace(key)
+				v := item
+				for _, segment := range strings.Split(key, ".") {
+					v = obj(v)[segment]
+				}
+				record[key] = v
+			}
+			return record
+		}
+		if list != nil {
+			for i, item := range list {
+				list[i] = selectRecord(item)
+			}
+		} else {
+			data = selectRecord(data)
+		}
+	}
+	if a.opts.max > 0 {
+		bound := func(value any) {
+			budget := a.opts.max
+			if trimText(value, &budget) {
+				meta["truncated"] = true
+			}
+		}
+		if list != nil {
+			for _, r := range list {
+				bound(r)
+			}
+		} else {
+			bound(data)
+		}
+	}
+	if a.opts.json {
+		return partial, json.NewEncoder(w).Encode(object{"version": 1, "data": data, "meta": meta})
+	}
+	if a.opts.lines {
+		enc := json.NewEncoder(w)
+		if list == nil {
+			list = []any{data}
+		}
+		for _, r := range list {
+			if err := enc.Encode(r); err != nil {
+				return false, err
+			}
+		}
+		if partial || meta["truncated"] == true {
+			if e := json.NewEncoder(a.stderr).Encode(object{"meta": meta}); e != nil {
+				return false, e
+			}
+		}
+		return partial, nil
+	}
+	if len(problems) > 0 {
+		for k, issue := range problems {
+			fmt.Fprintln(a.stderr, clean(k+" failed: "+stringVal(obj(issue)["message"])))
+		}
+	}
+	if meta["truncated"] == true {
+		fmt.Fprintln(a.stderr, "Text truncated by --max-chars.")
+	}
+	if a.opts.selectFields != "" {
+		return partial, pretty(w, data)
+	}
+	switch name {
+	case "search":
+		for i, item := range list {
+			r := obj(item)
+			if i > 0 {
+				if _, err := fmt.Fprintln(w); err != nil {
+					return false, err
+				}
+			}
+			if _, err := fmt.Fprintf(w, "%d. %s\n   %s\n", i+1, clean(stringVal(r["title"])), clean(stringVal(r["url"]))); err != nil {
+				return false, err
+			}
+			if desc := stringVal(r["description"]); desc != "" {
+				if _, err := fmt.Fprintln(w, "  ", clean(desc)); err != nil {
+					return false, err
+				}
+			}
+			if passages, ok := r["highlights"].([]any); ok {
+				for _, line := range passages {
+					if _, err := fmt.Fprintln(w, "  ", clean(stringVal(line))); err != nil {
+						return false, err
+					}
+				}
+			}
+		}
+		if len(list) == 0 && a.terminal {
+			fmt.Fprintln(a.stderr, "No matching results.")
+		}
+		return partial, nil
+	case "scrape":
+		if single == "multiple" {
+			return partial, pretty(w, data)
+		}
+		value := obj(data)[single]
+		if value == nil {
+			return partial, nil
+		}
+		switch single {
+		case "bytes", "screenshot":
+			b64 := stringVal(obj(value)["base64"])
+			if single == "screenshot" {
+				var found bool
+				_, b64, found = strings.Cut(stringVal(value), ";base64,")
+				if !found {
+					return false, badResponse(single)
+				}
+			}
+			decoded, err := base64.StdEncoding.DecodeString(b64)
+			if err != nil {
+				return false, badResponse(single)
+			}
+			_, err = w.Write(decoded)
+			return partial, err
+		case "markdown", "html":
+			s, ok := value.(string)
+			if !ok {
+				return false, badResponse(single)
+			}
+			if a.terminal && (a.opts.output == "" || a.opts.output == "-") {
+				s = clean(s)
+			}
+			if !strings.HasSuffix(s, "\n") {
+				s += "\n"
+			}
+			_, err := io.WriteString(w, s)
+			return partial, err
+		default:
+			return partial, pretty(w, value)
+		}
+	case "usage":
+		return partial, printUsage(w, v)
+	case "history":
+		var b strings.Builder
+		fmt.Fprintf(&b, "%v requests · %v credits\n", v["total_request_count"], v["total_credits_used"])
+		for _, item := range list {
+			r := obj(item)
+			fmt.Fprintf(&b, "%v   %v requests   %v credits\n", r["start"], r["request_count"], r["credits_used"])
+			groups, _ := r["groups"].([]any)
+			for _, g := range groups {
+				m := obj(g)
+				fmt.Fprintf(&b, "  %-28v %v requests   %v credits\n", m["value"], m["request_count"], m["credits_used"])
+			}
+		}
+		_, err := io.WriteString(w, clean(b.String()))
+		return partial, err
+	}
+	return partial, pretty(w, data)
+}
+func badResponse(field string) error {
+	return problem(1, "INVALID_RESPONSE", "Missing or invalid "+field+" in the API response.")
+}
+func pretty(w io.Writer, value any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(value)
+}
+func printUsage(w io.Writer, v object) error {
+	var b strings.Builder
+	if plan := obj(v["plan"]); plan != nil {
+		fmt.Fprintf(&b, "%v plan · %v requests/min · %v concurrent\n", plan["name"], plan["requests_per_minute"], plan["concurrent_requests"])
+	}
+	fmt.Fprintf(&b, "%v credits remaining\n", v["credits_remaining"])
+	if p := obj(v["period"]); p != nil {
+		fmt.Fprintf(&b, "%v credits used since %v\n", p["credits_used"], p["start"])
+	}
+	if r := obj(v["next_refill"]); r != nil {
+		fmt.Fprintf(&b, "Next refill  %v credits on %v\n", r["credits"], r["at"])
+	}
+	if t := obj(v["auto_topup"]); t != nil {
+		if t["enabled"] == true {
+			fmt.Fprintf(&b, "Automatic top-up on · monthly budget %v credits\n", t["monthly_budget_credits"])
+		} else {
+			fmt.Fprintln(&b, "Automatic top-up off")
+		}
+	}
+	if url := stringVal(v["plans_url"]); url != "" {
+		fmt.Fprintln(&b, url)
+	}
+	_, err := io.WriteString(w, clean(b.String()))
+	return err
+}
+
+// Spend the text budget in a stable order and keep source URLs intact.
+func trimText(v any, budget *int) bool {
+	trimmed := false
+	shorten := func(x any) any {
+		if s, ok := x.(string); ok {
+			count := utf8.RuneCountInString(s)
+			if count > *budget {
+				i := 0
+				for *budget > 0 {
+					_, size := utf8.DecodeRuneInString(s[i:])
+					i += size
+					*budget--
+				}
+				trimmed = true
+				return s[:i]
+			}
+			*budget -= count
+		} else if trimText(x, budget) {
+			trimmed = true
+		}
+		return x
+	}
+	switch x := v.(type) {
+	case object:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			if k != "url" {
+				keys = append(keys, k)
+			}
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			x[k] = shorten(x[k])
+		}
+	case []any:
+		for i, item := range x {
+			x[i] = shorten(item)
+		}
+	}
+	return trimmed
+}

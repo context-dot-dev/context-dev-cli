@@ -1,0 +1,5 @@
+internal/cli/contract.json linguist-generated=true
+*.sh text eol=lf
+*.ps1 text eol=lf
+scripts/* text eol=lf
+skills/**/*.md text eol=lf

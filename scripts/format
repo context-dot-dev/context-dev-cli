@@ -1,8 +1,5 @@
-#!/usr/bin/env bash
-
-set -e
-
+#!/bin/sh
+set -eu
 cd "$(dirname "$0")/.."
-
-echo "==> Running gofmt -s -w"
-gofmt -s -w .
+gofmt -w cmd internal skills
+go mod tidy

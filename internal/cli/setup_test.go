@@ -1,0 +1,256 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/pelletier/go-toml/v2"
+	"github.com/tailscale/hujson"
+)
+
+func writeTestFile(t *testing.T, p, s string) {
+	t.Helper()
+	if err := atomicWrite(p, []byte(s), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+func textFile(t *testing.T, p string) string {
+	t.Helper()
+	b, e := os.ReadFile(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return string(b)
+}
+func TestInstallIdempotentAndUndo(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
+	all := "codex,claude-code,opencode,pi,gemini,hermes,copilot,windsurf,cursor,openclaw"
+	rule := filepath.Join(home, ".codex", "AGENTS.md")
+	writeTestFile(t, rule, "# Personal\n")
+	invoke(t, a, 0, "setup", "--client", all, "--dry-run")
+	if exists(filepath.Join(home, ".claude")) {
+		t.Fatal("dry run wrote files")
+	}
+	invoke(t, a, 2, "setup", "--client", all, "--no-input")
+	invoke(t, a, 0, "setup", "--client", all, "--yes")
+	before := textFile(t, rule)
+	out, _ := invoke(t, a, 0, "setup", "--client", all, "--agent", "-y")
+	if decode(t, out)["changed"] != float64(0) || textFile(t, rule) != before {
+		t.Fatal("setup was not idempotent")
+	}
+	t.Setenv("CONTEXT_DEV_API_KEY", "do-not-write")
+	invoke(t, a, 0, "setup", "mcp", "--client", all, "--yes")
+	invoke(t, a, 0, "setup", "mcp", "--client", all, "--yes")
+	state, e := readState()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(state) != 22 {
+		t.Fatalf("got %d managed entries", len(state))
+	}
+	for _, entry := range state {
+		if strings.Contains(textFile(t, entry.Path), "do-not-write") {
+			t.Fatal("credential in settings")
+		}
+	}
+	writeTestFile(t, rule, before+"Keep this note.\n")
+	invoke(t, a, 0, "setup", "undo", "--client", "codex", "-y")
+	if textFile(t, rule) != "# Personal\nKeep this note.\n" {
+		t.Fatal("lost existing or added instructions")
+	}
+	if !exists(filepath.Join(home, ".claude", "CLAUDE.md")) {
+		t.Fatal("removed another agent's config")
+	}
+	invoke(t, a, 0, "setup", "undo", "-y")
+	for _, entry := range state {
+		if entry.Path != rule && exists(entry.Path) {
+			t.Errorf("left behind %s: %s", entry.Path, textFile(t, entry.Path))
+		}
+	}
+}
+func TestUnsafeSetupFailsBeforeWrites(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
+	for _, args := range [][]string{
+		{"setup", "--client", "no-such-tool"}, {"setup", "--client", "codex", "--all"},
+		{"setup", "defaults", "--strict", "-y"}, {"setup", "defaults", "--strict", "--client", "cursor", "--confirm-strict"},
+		{"setup", "defaults", "--client", "codex", "--strict", "--yes", "--agent"},
+		{"setup", "mcp", "--scope", "project"}, {"setup", "--scope", "profile"},
+	} {
+		invoke(t, a, 2, args...)
+	}
+	rule := filepath.Join(home, ".codex", "AGENTS.md")
+	writeTestFile(t, rule, "<!-- context-dev:start -->\ncustom\n")
+	invoke(t, a, 1, "setup", "--client", "claude-code,codex", "-y")
+	if exists(filepath.Join(home, ".claude", "CLAUDE.md")) {
+		t.Fatal("partial configuration")
+	}
+	if e := os.Remove(rule); e != nil {
+		t.Fatal(e)
+	}
+	invoke(t, a, 0, "setup", "--client", "codex", "-y")
+	skill := filepath.Join(home, ".agents", "skills", "context-web", "SKILL.md")
+	writeTestFile(t, skill, "user-owned")
+	invoke(t, a, 1, "setup", "undo", "-y")
+	if textFile(t, skill) != "user-owned" {
+		t.Fatal("removed an edited skill")
+	}
+}
+func TestTOMLStrictMCPAndUndo(t *testing.T) {
+	for _, original := range []string{"", "[model]\nweb_search = 'live'\n", "# preferences\nweb_search = 'cached' # keep\n[projects]\n", "web_search = \"disabled\"\n"} {
+		t.Run(original, func(t *testing.T) {
+			home := isolate(t)
+			path := filepath.Join(home, ".codex", "config.toml")
+			if original != "" {
+				writeTestFile(t, path, original)
+			}
+			m := manifest{}
+			for _, kind := range []string{"mcp", "strict"} {
+				changes, e := prepare(m, []entry{{Client: "codex", Kind: kind, Path: path, Scope: "user"}}, false)
+				if e != nil {
+					t.Fatal(e)
+				}
+				if e = applyChanges(changes, m); e != nil {
+					t.Fatal(e)
+				}
+			}
+			var v object
+			b := textFile(t, path)
+			if toml.Unmarshal([]byte(b), &v) != nil || v["web_search"] != "disabled" || obj(v["mcp_servers"])["context-dev"] == nil {
+				t.Fatal(b)
+			}
+			items, _, e := targets("undo", setupFlags{scope: "user"}, m)
+			if e != nil {
+				t.Fatal(e)
+			}
+			changes, e := prepare(m, items, true)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = applyChanges(changes, m); e != nil {
+				t.Fatal(e)
+			}
+			if original == "" {
+				if exists(path) {
+					t.Error("created config left behind")
+				}
+			} else if textFile(t, path) != original {
+				t.Errorf("user settings changed: %q", textFile(t, path))
+			}
+		})
+	}
+}
+func TestClaudeRespectsExistingDeniesAndComments(t *testing.T) {
+	for _, input := range []string{`{}`, `{"permissions":{"deny":["WebFetch","Bash(rm *)"]}}`, "{\n // hello\n \"permissions\": {\"allow\": [\"Read\"],},\n}"} {
+		m := entry{Client: "claude-code", Kind: "strict"}
+		next, e := editJSON(&m, []byte(input), false, false)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if bytes.Count(next, []byte("WebSearch")) != 1 || bytes.Count(next, []byte("WebFetch")) != 1 {
+			t.Fatal(string(next))
+		}
+		next, e = editJSON(&m, next, false, true)
+		if e != nil {
+			t.Fatal(e)
+		}
+		changed := append([]byte(`{"unrelated":true,`), next[1:]...)
+		after, e := editJSON(&m, changed, true, true)
+		if e != nil {
+			t.Fatal(e)
+		}
+		raw, e := hujson.Standardize(bytes.Clone(after))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if strings.Contains(input, "hello") && !bytes.Contains(after, []byte("hello")) {
+			t.Fatal("comment lost")
+		}
+		if strings.Contains(input, "WebFetch") != bytes.Contains(raw, []byte("WebFetch")) || bytes.Contains(raw, []byte("WebSearch")) || decode(t, string(raw))["unrelated"] != true {
+			t.Errorf("%s -> %s", input, raw)
+		}
+	}
+}
+func TestAtomicRollback(t *testing.T) {
+	dir := isolate(t)
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	writeTestFile(t, b, "concurrent edit")
+	changes := []change{{entry: entry{Path: a}, mode: 0600, after: []byte("added")}, {entry: entry{Path: b}, mode: 0600, after: []byte("wrong")}}
+	if err := applyChanges(changes, manifest{}); err == nil {
+		t.Fatal("missed collision")
+	}
+	if exists(a) || textFile(t, b) != "concurrent edit" {
+		t.Fatal("rollback failed")
+	}
+}
+func TestMCPDiscoveryAndInputBoundary(t *testing.T) {
+	isolate(t)
+	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/v1/web/scrape" || r.Header.Get("Authorization") != "" {
+			t.Error("unexpected MCP request")
+		}
+		var params object
+		if json.NewDecoder(r.Body).Decode(&params) != nil || params["url"] != "https://example.com" {
+			t.Error("unexpected MCP input")
+		}
+		fmt.Fprint(w, `{"markdown":{"success":true,"data":"public page"}}`)
+	})
+	a.opts.timeout = time.Second
+	client := mcp.NewClient(&mcp.Implementation{Name: "cli-test", Version: "1"}, nil)
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	server, e := a.server().Connect(ctx, serverTransport, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer server.Close()
+	session, e := client.Connect(ctx, clientTransport, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer session.Close()
+	tools, e := session.ListTools(ctx, nil)
+	if e != nil || len(tools.Tools) != 3 {
+		t.Fatal(e, tools)
+	}
+	for _, tool := range tools.Tools {
+		switch tool.Name {
+		case "search", "scrape", "enrich":
+		default:
+			t.Fatal(tool.Name)
+		}
+	}
+	for _, args := range []object{{"url": "-"}, {"url": "--help"}, {"url": "http://localhost"}, {"url": "example.com", "params": "@/etc/hosts"}} {
+		r, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "scrape", Arguments: args})
+		if e == nil && !r.IsError {
+			t.Fatal("MCP accepted invalid arguments", args)
+		}
+	}
+	r, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "scrape", Arguments: object{"url": "example.com"}})
+	if err != nil || r.IsError || len(r.Content) != 1 {
+		t.Fatalf("unusable MCP response %+v %v", r, err)
+	}
+	if obj(decode(t, r.Content[0].(*mcp.TextContent).Text)["data"])["markdown"] != "public page" {
+		t.Error("MCP returned a different result from the CLI")
+	}
+}
+func TestSchemaMetadata(t *testing.T) {
+	isolate(t)
+	app := testApp(t, nil)
+	s, _ := invoke(t, app, 0, "schema")
+	var doc struct{ Commands []object }
+	if json.Unmarshal([]byte(s), &doc) != nil || len(doc.Commands) < 15 {
+		t.Fatal("incomplete schema")
+	}
+}

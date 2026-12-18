@@ -1,135 +1,88 @@
 # Context.dev CLI
 
-The official CLI for the [Context Dev REST API](https://docs.context.dev/).
+Search the live web, read a public page or enrich one professional profile. Use the same commands from a terminal, a script or a coding agent.
 
-It is generated with [Stainless](https://www.stainless.com/).
-
-<!-- x-release-please-start-version -->
-
-## Installation
-
-### Installing with Go
-
-To test or install the CLI locally, you need [Go](https://go.dev/doc/install) version 1.22 or later installed.
+## Try it without signing in
 
 ```sh
-go install 'github.com/context-dot-dev/context-dev-cli/cmd/context-dev@latest'
+npx -y @context-dot-dev/cli@latest search "Stripe webhook retries" --limit 3
+npx -y @context-dot-dev/cli@latest scrape https://docs.stripe.com/webhooks
 ```
 
-Once you have run `go install`, the binary is placed in your Go bin directory:
+Basic web search (up to ten results without highlights) and basic Markdown or HTML reads work anonymously, subject to rate limits. Use `--anonymous` to make sure a saved account is never charged.
 
-- **Default location**: `$HOME/go/bin` (or `$GOPATH/bin` if GOPATH is set)
-- **Check your path**: Run `go env GOPATH` to see the base directory
-
-If commands aren't found after installation, add the Go bin directory to your PATH:
+## Install
 
 ```sh
-# Add to your shell profile (.zshrc, .bashrc, etc.)
-export PATH="$PATH:$(go env GOPATH)/bin"
+npx -y @context-dot-dev/cli@latest init
 ```
 
-<!-- x-release-please-end -->
+Requires Node.js 20 or newer for the launcher. Review the setup plan, including the agents it detected. The installed native executable works independently of npm. Restart your agent and ask a normal question about a public page. No shell profile is edited. If needed, add `~/.local/bin` to your PATH.
 
-### Running Locally
-
-After cloning the git repository for this project, you can use the
-`scripts/run` script to run the tool locally:
-
-```sh
-./scripts/run args...
-```
+| Other installation paths | Command |
+|---|---|
+| macOS or Linux | `curl -fsSL https://www.context.dev/install.sh \| sh` |
+| Windows PowerShell | `irm https://www.context.dev/install.ps1 \| iex` |
+| Install just the binary | `npx -y @context-dot-dev/cli@latest init --install-only --offline --yes` |
+| CI | Pin a [release](https://github.com/context-dot-dev/context-dev-cli/releases), verify its checksum and GitHub artifact attestation, then add the executable to PATH |
 
 ## Usage
 
-The CLI follows a resource-based command structure:
+```sh
+context-dev search "Postgres releases" --site postgresql.org --limit 3
+context-dev search "semiconductors" --index news --since 7d
+context-dev search "inference optimization" --index scholar --sort date_desc
+context-dev search "robotics engineers in Montreal" --index people
+context-dev search "European biotech startups" --index companies
+context-dev scrape example.com
+context-dev scrape example.com --format html
+context-dev scrape example.com --full-page -o page.png
+context-dev scrape example.com --format markdown,images --json
+context-dev scrape example.com --schema @fields.json
+context-dev enrich jane@example.com
+context-dev enrich --name "Jane Doe" --company Example
+```
+
+Additional indexes, extraction formats and enrichment require authorization. Use `context-dev login` to approve access in the browser. Use `context-dev login --usage` to include balance and history. The additional `logs:read` permission also covers organization request logs. Tokens are kept in the OS credential store. For CI, set `CONTEXT_DEV_API_KEY` through your secret manager. An explicit `--profile work` takes precedence over the environment key.
 
 ```sh
-context-dev [resource] <command> [flags...]
+context-dev whoami
+context-dev status
+context-dev usage
+context-dev usage history --since 7d --by endpoint
+context-dev logout
 ```
+
+## Coding agents
 
 ```sh
-context-dev brand retrieve \
-  --api-key 'My API Key' \
-  --domain example.com \
-  --type by_domain
+context-dev setup --client codex,claude-code --dry-run
+context-dev setup --client codex,claude-code
+context-dev setup skills --client pi
+context-dev setup mcp --client cursor
+context-dev setup --scope project --client codex
+context-dev setup status
+context-dev doctor --live
+context-dev setup undo --client codex
 ```
 
-For details about specific commands, use the `--help` flag.
+Setup installs the [web skill](skills/context-web/SKILL.md) and, where supported, a short preference for public-web research. Existing web tools stay available. Use `setup defaults --strict --client codex` or `setup defaults --strict --client claude-code` only if you want to disable native search in that client. Claude Code strict mode also blocks its native fetch tool. Verify before opting in. Undo removes managed entries in the selected scope. The optional local `mcp` command serves only search, scrape and enrich.
 
-### Environment variables
+## Scripts and agents
 
-| Environment variable  | Required | Default value |
-| --------------------- | -------- | ------------- |
-| `CONTEXT_DEV_API_KEY` | no       | `null`        |
-
-### Global flags
-
-- `--api-key` (can also be set with `CONTEXT_DEV_API_KEY` env var)
-- `--help` - Show command line usage
-- `--debug` - Enable debug logging (includes HTTP request/response details)
-- `--version`, `-v` - Show the CLI version
-- `--base-url` - Use a custom API backend URL
-- `--format` - Change the output format (`auto`, `explore`, `json`, `jsonl`, `pretty`, `raw`, `yaml`)
-- `--format-error` - Change the output format for errors (`auto`, `explore`, `json`, `jsonl`, `pretty`, `raw`, `yaml`)
-- `--transform` - Transform the data output using [GJSON syntax](https://github.com/tidwall/gjson/blob/master/SYNTAX.md)
-- `--transform-error` - Transform the error output using [GJSON syntax](https://github.com/tidwall/gjson/blob/master/SYNTAX.md)
-
-### Passing files as arguments
-
-To pass files to your API, you can use the `@myfile.ext` syntax:
-
-```bash
-context-dev <command> --arg @abe.jpg
+```sh
+context-dev search "container queries" --agent --limit 3
+context-dev search "container queries" --urls
+context-dev search "container queries" --jsonl --select title,url
+context-dev scrape example.com --agent --max-chars 4000
+context-dev schema scrape
+context-dev help --all
 ```
 
-Files can also be passed inside JSON or YAML blobs:
+`--agent` returns bounded JSON without prompts. `--json` preserves full output. The envelope contains `version`, `data` and `meta`. Check `meta.partial`, `meta.truncated` and `meta.next_cursor`. JSONL emits one record per result. Diagnostics go to stderr. Exit 0 means success (including no matches), 1 runtime failure, 2 bad input, 3 login or permission failure, 4 quota or rate limit, 5 partial output, and 130 interruption.
 
-```bash
-context-dev <command> --arg '{image: "@abe.jpg"}'
-# Equivalent:
-context-dev <command> <<YAML
-arg:
-  image: "@abe.jpg"
-YAML
-```
+Use `--params @request.json` for additional fields in a supported request. CLI flags take exclusive ownership of the fields they set. Use `--dry-run` to see the validated body before sending it. Do not pass secrets in command arguments or URLs. Read [the CLI guide](https://docs.context.dev/install-cli) and the [v2 migration notes](docs/cli-design.md).
 
-If you need to pass a string literal that begins with an `@` sign, you can
-escape the `@` sign to avoid accidentally passing a file.
+## Development
 
-```bash
-context-dev <command> --username '\@abe'
-```
-
-#### Explicit encoding
-
-For JSON endpoints, the CLI tool does filetype sniffing to determine whether the
-file contents should be sent as a string literal (for plain text files) or as a
-base64-encoded string literal (for binary files). If you need to explicitly send
-the file as either plain text or base64-encoded data, you can use
-`@file://myfile.txt` (for string encoding) or `@data://myfile.dat` (for
-base64-encoding). Note that absolute paths will begin with `@file://` or
-`@data://`, followed by a third `/` (for example, `@file:///tmp/file.txt`).
-
-```bash
-context-dev <command> --arg @data://file.txt
-```
-
-## Linking different Go SDK versions
-
-You can link the CLI against a different version of the Context Dev Go SDK
-for development purposes using the `./scripts/link` script.
-
-To link to a specific version from a repository (version can be a branch,
-git tag, or commit hash):
-
-```bash
-./scripts/link github.com/org/repo@version
-```
-
-To link to a local copy of the SDK:
-
-```bash
-./scripts/link ../path/to/contextdev-go
-```
-
-If you run the link script without any arguments, it will default to `../contextdev-go`.
+Use Go 1.26 or newer. Run `./scripts/build` and `./scripts/test`. Set `CONTEXT_DEV_OAUTH_CLIENT_ID` to the public client ID of a registered PKCE application when testing browser login in a source build. See [release and schema maintenance](docs/maintenance.md).

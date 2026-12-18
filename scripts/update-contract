@@ -1,0 +1,29 @@
+#!/bin/sh
+# Build a reviewable contract PR from a clean copy of main. The caller's checkout stays untouched.
+set -eu
+cd "$(dirname "$0")/.."
+repo=context-dot-dev/context-dev-cli
+gh auth status >/dev/null
+git fetch origin main
+work=$(mktemp -d)
+trap 'git worktree remove --force "$work/review" 2>/dev/null || :; rmdir "$work"' EXIT
+git worktree add --detach "$work/review" FETCH_HEAD
+(
+  cd "$work/review"
+  node scripts/sync-openapi.mjs
+  file=internal/cli/contract.json
+  if git diff --quiet -- "$file"; then
+    echo 'Already current.'
+    exit 0
+  fi
+  git diff --stat -- "$file"
+  go test ./...
+  rev=$(git hash-object "$file" | cut -c1-12)
+  branch="api/contract-$rev"
+  git add -- "$file"
+  git commit -m 'chore(api): refresh the public CLI contract'
+  git push origin "HEAD:refs/heads/$branch"
+  gh pr create --repo "$repo" --base main --head "$branch" \
+    --title 'chore(api): review public search, scrape, enrichment and usage changes' \
+    --body 'Generated from the published OpenAPI document. Review request validation and response compatibility, update mappings for changed fields, and decide which new options deserve dedicated flags. The CLI never generates commands or executes new endpoints from this file.'
+)

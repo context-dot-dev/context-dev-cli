@@ -1,0 +1,469 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/spf13/cobra"
+)
+
+type setupFlags struct {
+	clients                                                                                       []string
+	scope                                                                                         string
+	all, yes, browser, offline, strict, confirmStrict, skipInstall, migrate, withMCP, installOnly bool
+}
+
+func (a *application) setup(init bool) *cobra.Command {
+	var flags setupFlags
+	name, summary := "setup", "Manage agent skills, routing preferences and MCP"
+	if init {
+		name, summary = "init", "Install the CLI for this user and set up detected agents"
+	}
+	run := func(c *cobra.Command, _ []string) error { return a.configure(c.Context(), c.Name(), flags) }
+	c := command(name, summary, 0, 0, run)
+	c.Annotations = map[string]string{"preview": "yes"}
+	f := c.PersistentFlags()
+	f.StringSliceVar(&flags.clients, "client", nil, "Clients: codex, claude-code, cursor, opencode, gemini, copilot, windsurf, openclaw, hermes, pi")
+	f.BoolVar(&flags.all, "all", false, "Select all detected clients")
+	f.BoolVarP(&flags.yes, "yes", "y", false, "Apply the displayed setup without prompting (except strict mode)")
+	f.StringVar(&flags.scope, "scope", "user", "user or project")
+	c.Example = "  context-dev " + name + " --dry-run\n  context-dev " + name + " --client codex,claude-code"
+	if init {
+		f.BoolVar(&flags.browser, "browser", false, "Also sign in through the browser")
+		f.BoolVar(&flags.offline, "offline", false, "Skip the anonymous public sample")
+		f.BoolVar(&flags.installOnly, "install-only", false, "Install just the executable without editing agent settings")
+		f.BoolVar(&flags.skipInstall, "skip-install", false, "Only configure the current installation")
+		f.BoolVar(&flags.migrate, "migrate", false, "Confirm that root search now sends queries online after auditing old scripts")
+		f.BoolVar(&flags.withMCP, "mcp", false, "Also register the local MCP server where supported")
+		return c
+	}
+	for _, sub := range []struct{ name, description string }{
+		{"skills", "Install just the Context web skill"},
+		{"defaults", "Prefer Context for public web research, keeping native fallback unless --strict"},
+		{"mcp", "Register the local three-tool MCP server with supported clients"},
+		{"undo", "Remove only the selected setup changes made by this CLI"},
+	} {
+		child := command(sub.name, sub.description, 0, 0, run)
+		child.Annotations = map[string]string{"preview": "yes"}
+		if sub.name == "defaults" {
+			child.Flags().BoolVar(&flags.strict, "strict", false, "Restrict built-in web tools in one supported user client after verification")
+			child.Flags().BoolVar(&flags.confirmStrict, "confirm-strict", false, "Explicitly approve that client’s native tool restrictions")
+		}
+		c.AddCommand(child)
+	}
+	c.AddCommand(command("status", "Inspect managed integrations without making changes", 0, 0, func(_ *cobra.Command, _ []string) error {
+		state, e := a.integrationStatus()
+		if e != nil {
+			return e
+		}
+		return a.report(state, stateSummary(state))
+	}))
+	return c
+}
+func stateSummary(state []object) string {
+	var lines []string
+	for _, item := range state {
+		lines = append(lines, fmt.Sprintf("%s  %s  %s  %s", item["client"], item["kind"], item["state"], item["path"]))
+	}
+	if len(lines) == 0 {
+		return "No managed integrations. Run context-dev setup."
+	}
+	return strings.Join(lines, "\n")
+}
+
+func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, error) {
+	if flags.installOnly {
+		if flags.skipInstall || flags.all || len(flags.clients) > 0 || flags.withMCP || flags.scope != "user" {
+			return nil, nil, invalid("--install-only cannot be combined with agent or scope options")
+		}
+		return nil, nil, nil
+	}
+	user, err := os.UserHomeDir()
+	if err != nil {
+		return nil, nil, err
+	}
+	base, scope := user, "user"
+	if flags.scope == "project" {
+		base, err = os.Getwd()
+		if err != nil {
+			return nil, nil, err
+		}
+		base, err = filepath.EvalSymlinks(base)
+		if err != nil {
+			return nil, nil, err
+		}
+		scope = base
+	} else if flags.scope != "user" {
+		return nil, nil, invalid("--scope must be user or project")
+	}
+	if flags.all && len(flags.clients) > 0 {
+		return nil, nil, invalid("Choose --client or --all")
+	}
+	if flags.strict && (len(flags.clients) != 1 || scope != "user") {
+		return nil, nil, invalid("--strict requires one explicit user client, codex or claude-code")
+	}
+	if flags.confirmStrict && !flags.strict {
+		return nil, nil, invalid("--confirm-strict requires --strict")
+	}
+	if scope != "user" && (kind == "mcp" || flags.withMCP) {
+		return nil, nil, invalid("MCP registrations are user-scoped")
+	}
+	known := clients(user, false)
+	for _, key := range flags.clients {
+		if !slices.ContainsFunc(known, func(c client) bool { return c.name == key }) {
+			return nil, nil, invalid("Unknown client %q. See context-dev setup --help", key)
+		}
+	}
+	if kind == "undo" {
+		var result []entry
+		for _, item := range m {
+			if item.Scope == scope && (len(flags.clients) == 0 || slices.Contains(flags.clients, item.Client)) {
+				result = append(result, item)
+			}
+		}
+		slices.SortFunc(result, func(a, b entry) int { return strings.Compare(a.key(), b.key()) })
+		return result, nil, nil
+	}
+	var result []entry
+	var notices []string
+	for i, cl := range clients(base, scope != "user") {
+		if len(flags.clients) > 0 {
+			if !slices.Contains(flags.clients, cl.name) {
+				continue
+			}
+		} else if _, e := exec.LookPath(cl.binary); e != nil && !exists(known[i].dir) {
+			continue
+		}
+		add := func(kind, path string) {
+			if path != "" {
+				result = append(result, entry{Client: cl.name, Kind: kind, Path: path, Scope: scope})
+			}
+		}
+		if kind != "mcp" {
+			add("skill", cl.skill)
+			if kind != "skills" {
+				add("rule", cl.rule)
+			}
+		}
+		if kind == "mcp" || flags.withMCP {
+			if cl.mcp == "" {
+				notices = append(notices, "No supported MCP adapter for "+cl.name)
+			} else {
+				add("mcp", cl.mcp)
+			}
+		}
+		if flags.strict {
+			if cl.strict == "" {
+				return nil, nil, invalid("Strict mode supports codex and claude-code")
+			}
+			add("strict", cl.strict)
+		}
+	}
+	for _, item := range result {
+		if scope != "user" {
+			for dir := filepath.Dir(item.Path); dir != base; dir = filepath.Dir(dir) {
+				if !strings.HasPrefix(dir, base+string(os.PathSeparator)) {
+					return nil, nil, fmt.Errorf("invalid project config path")
+				}
+				if info, e := os.Lstat(dir); e == nil && info.Mode()&os.ModeSymlink != 0 {
+					return nil, nil, fmt.Errorf("refusing symlinked project directory %s", dir)
+				}
+			}
+		}
+	}
+	if len(result) == 0 && kind != "init" {
+		return nil, nil, invalid("No compatible agents detected. Select one with --client. %s", strings.Join(notices, " "))
+	}
+	return result, notices, nil
+}
+func (a *application) confirm(prompt string) bool {
+	if !a.interactive {
+		return false
+	}
+	fmt.Fprint(a.stderr, prompt+" [y/N] ")
+	line, _ := bufio.NewReader(a.in).ReadString('\n')
+	return strings.EqualFold(strings.TrimSpace(line), "y") || strings.EqualFold(strings.TrimSpace(line), "yes")
+}
+func (a *application) configure(ctx context.Context, kind string, flags setupFlags) error {
+	if flags.browser && (a.opts.noInput || a.opts.anonymous || a.opts.json || a.opts.lines) {
+		return invalid("--browser needs interactive sign-in")
+	}
+	if flags.migrate && flags.scope != "user" {
+		return invalid("Migration is user scoped")
+	}
+	if kind == "init" && !flags.installOnly && !flags.all && len(flags.clients) == 0 && !flags.yes && !a.opts.dryRun && flags.scope == "user" && !flags.withMCP && !flags.skipInstall && !flags.migrate && !flags.browser {
+		if a.interactive {
+			proceed, err := a.chooseAgents(&flags)
+			if err != nil {
+				return err
+			}
+			if !proceed {
+				return a.report(object{"applied": false}, "Cancelled.")
+			}
+		} else if !a.opts.json && !a.opts.lines && !a.opts.noInput {
+			// A piped one-line install cannot approve edits to personal agent settings.
+			flags.installOnly, flags.offline, flags.yes = true, true, true
+		}
+	}
+	if !a.opts.dryRun {
+		release, e := lock(ctx, "setup")
+		if e != nil {
+			return e
+		}
+		defer release()
+	}
+	state, e := readState()
+	if e != nil {
+		return e
+	}
+	items, notes, e := targets(kind, flags, state)
+	if e != nil {
+		return e
+	}
+	changes, e := prepare(state, items, kind == "undo")
+	if e != nil {
+		return e
+	}
+	var plan []string
+	var install *binaryPlan
+	if kind == "init" && !flags.skipInstall {
+		install, e = planInstall(flags.migrate)
+		if e != nil {
+			return e
+		}
+		plan = append(plan, install.message)
+	}
+	action := "Install"
+	if kind == "undo" {
+		action = "Remove"
+	}
+	for _, ch := range changes {
+		plan = append(plan, fmt.Sprintf("%s %s %s  %s", action, ch.Client, ch.Kind, ch.Path))
+	}
+	if flags.migrate {
+		plan = append(plan, "Allow root search to send queries online, including from scripts")
+	}
+	if flags.browser {
+		plan = append(plan, "Open Context.dev browser sign-in")
+	}
+	if flags.strict {
+		plan = append(plan, "Restrict native web search (and WebFetch in Claude Code). Restore with context-dev setup undo --client "+flags.clients[0])
+	}
+	check := flags.strict || kind == "init" && !flags.offline
+	if check {
+		plan = append(plan, "Verify with anonymous search for 'Example Domain' and a Markdown read of https://example.com")
+	}
+	plan = append(plan, notes...)
+	if len(plan) == 0 {
+		plan = append(plan, "Already up to date.")
+	}
+	description := strings.Join(plan, "\n")
+	if a.opts.dryRun {
+		return a.report(object{"dry_run": true, "plan": plan}, description)
+	}
+	if flags.strict && !flags.confirmStrict || !flags.strict && !flags.yes && (len(changes) > 0 || kind == "init") {
+		if !a.interactive {
+			return invalid("Review --dry-run, then pass --yes to apply. Strict mode requires --confirm-strict.")
+		}
+		fmt.Fprintln(a.stderr, description)
+		if !a.confirm("Apply these changes?") {
+			return a.report(object{"applied": false}, "Cancelled.")
+		}
+	}
+	if flags.strict {
+		if !onPath() {
+			return invalid("Verify the current context-dev executable is on PATH first")
+		}
+		if legacySearch() {
+			return invalid("Resolve the legacy installation before restricting native tools")
+		}
+		if e := a.probe(ctx); e != nil {
+			return fmt.Errorf("native tools unchanged. Verification failed: %w", e)
+		}
+	}
+	if install != nil {
+		if err := install.apply(); err != nil {
+			return err
+		}
+	}
+	if len(changes) > 0 || kind == "undo" {
+		if e = applyChanges(changes, state); e != nil {
+			return e
+		}
+	}
+	if flags.migrate {
+		marker, e := statePath("online-search")
+		if e != nil {
+			return e
+		}
+		if e = atomicWrite(marker, []byte("v2\n"), 0600); e != nil {
+			return e
+		}
+	}
+	if flags.browser {
+		if e = a.signIn(ctx, false, false); e != nil {
+			return e
+		}
+	}
+	report := object{"applied": true, "changed": len(changes), "plan": plan, "on_path": onPath()}
+	result := fmt.Sprintf("Applied %d integration changes.", len(changes))
+	if flags.installOnly {
+		result = "Installed the CLI. Run context-dev setup to connect your agents."
+	}
+	if kind != "undo" && len(items) > 0 {
+		result += " Start a fresh agent session to discover them."
+	}
+	if !onPath() && install != nil {
+		result += "\n" + install.pathHelp()
+	}
+	if legacySearch() {
+		result += "\nLegacy installation detected. Review scripts before using init --migrate. For a single public query use search --online."
+	}
+	if check {
+		if !flags.strict {
+			if e = a.probe(ctx); e != nil {
+				return fmt.Errorf("installed, but public checks failed: %w. Try context-dev doctor --live", e)
+			}
+		}
+		report["verified"] = true
+		result += "\nAnonymous search and scrape passed."
+	}
+	if kind == "init" && !flags.installOnly {
+		result += "\nTry  context-dev scrape example.com"
+		if !flags.browser {
+			result += "\nConnect an account with  context-dev login"
+		}
+	}
+	return a.report(report, description+"\n\n"+result)
+}
+
+func (a *application) chooseAgents(flags *setupFlags) (bool, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false, err
+	}
+	var detected []string
+	for _, cl := range clients(home, false) {
+		if _, err := exec.LookPath(cl.binary); err == nil || exists(cl.dir) {
+			detected = append(detected, cl.name)
+		}
+	}
+	fmt.Fprint(a.stderr, "Context.dev  ·  Search and read the web\n\n")
+	if len(detected) == 0 {
+		fmt.Fprintln(a.stderr, "No agents detected. You can add them later with context-dev setup.")
+		flags.installOnly = true
+		return true, nil
+	}
+	fmt.Fprintln(a.stderr, "Detected  "+strings.Join(detected, ", "))
+	fmt.Fprintln(a.stderr, "Install the web skill and prefer Context.dev for public research where supported.")
+	fmt.Fprintln(a.stderr, "Built-in tools stay available. Undo with context-dev setup undo.")
+	fmt.Fprint(a.stderr, "Enter for all detected, comma-separated names, - for CLI only, or q to cancel  ")
+	reader := bufio.NewReader(a.in)
+	a.in = reader
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return false, nil
+	}
+	switch strings.TrimSpace(line) {
+	case "q", "Q":
+		return false, nil
+	case "-":
+		flags.installOnly = true
+	case "":
+		flags.clients = detected
+	default:
+		for _, name := range strings.Split(line, ",") {
+			flags.clients = append(flags.clients, strings.TrimSpace(name))
+		}
+	}
+	return true, nil
+}
+
+// npm prepends its temporary .bin directory. Check what a new shell will find.
+func activeCommand() string {
+	launcher := os.Getenv("CONTEXT_DEV_LAUNCHER")
+	if launcher == "" {
+		target, _ := exec.LookPath("context-dev")
+		return target
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		target, err := exec.LookPath(filepath.Join(dir, "context-dev"))
+		if err != nil || sameBinary(launcher, target) {
+			continue
+		}
+		// Windows uses a .cmd shim next to the npm package rather than a symlink.
+		if strings.EqualFold(filepath.Ext(target), ".cmd") && sameBinary(launcher, filepath.Join(dir, "..", "@context-dot-dev", "cli", "launcher.cjs")) {
+			continue
+		}
+		return target
+	}
+	return ""
+}
+func onPath() bool {
+	target := activeCommand()
+	here, e := os.Executable()
+	if e != nil {
+		return false
+	}
+	return sameBinary(here, target)
+}
+
+func (a *application) probe(ctx context.Context) error {
+	probe := *a
+	probe.opts.anonymous = true
+	probe.opts.profile = ""
+	search, err := probe.request(ctx, "search", object{"query": "Example Domain", "index": object{"id": "web"}, "limit": 1})
+	if err != nil {
+		return err
+	}
+	if _, ok := search["results"].([]any); !ok {
+		return badResponse("search")
+	}
+	page, err := probe.request(ctx, "scrape", object{"url": "https://example.com", "formats": object{"markdown": true}})
+	if err != nil {
+		return err
+	}
+	if obj(page["markdown"])["success"] != true || stringVal(obj(page["markdown"])["data"]) == "" {
+		return badResponse("Markdown")
+	}
+	return nil
+}
+func (a *application) doctor() *cobra.Command {
+	var live bool
+	c := command("doctor", "Check installation, PATH, migration and integration health", 0, 0, func(c *cobra.Command, _ []string) error {
+		state, e := a.integrationStatus()
+		if e != nil {
+			return e
+		}
+		bin, _ := os.Executable()
+		active := activeCommand()
+		diagnostics := object{"executable": bin, "active": active, "version": a.version, "on_path": onPath(), "legacy_search": legacySearch(), "integrations": state, "oauth_configured": a.clientID != ""}
+		lines := []string{"context-dev " + a.version, bin}
+		if !onPath() {
+			lines = append(lines, "PATH points elsewhere. Active context-dev: "+active)
+		}
+		if legacySearch() {
+			lines = append(lines, "Legacy local search detected. Use --online or audit old scripts and run init --migrate.")
+		}
+		lines = append(lines, stateSummary(state))
+		if live {
+			if e = a.probe(c.Context()); e != nil {
+				return e
+			}
+			diagnostics["live"] = "passed"
+			lines = append(lines, "Anonymous search and scrape passed.")
+		}
+		return a.report(diagnostics, strings.Join(lines, "\n"))
+	})
+	c.Flags().BoolVar(&live, "live", false, "Run two anonymous public requests against example.com and search")
+	return c
+}
