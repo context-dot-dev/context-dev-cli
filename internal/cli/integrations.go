@@ -54,6 +54,7 @@ func clients(home string, project bool) []client {
 		{"claude-code", "claude", claude, skill(claude), filepath.Join(claude, "CLAUDE.md"), ccMCP, filepath.Join(claude, "settings.json")},
 		{"codex", "codex", codex, skill(path("", ".agents")), filepath.Join(codex, "AGENTS.md"), filepath.Join(codex, "config.toml"), filepath.Join(codex, "config.toml")},
 		{"cursor", "cursor", path("", ".cursor"), skill(path("", ".cursor")), "", path("", ".cursor/mcp.json"), ""},
+		{"agy", "agy", path("", ".gemini/antigravity-cli"), skill(path("", ".gemini/config")), "", "", ""},
 		{"gemini", "gemini", gemini, skill(gemini), filepath.Join(gemini, "GEMINI.md"), filepath.Join(gemini, "settings.json"), ""},
 		{"opencode", "opencode", opencode, skill(opencode), filepath.Join(opencode, "AGENTS.md"), filepath.Join(opencode, "opencode.json"), ""},
 		{"copilot", "copilot", path("", ".copilot"), skill(path("", ".copilot")), "", path("", ".copilot/mcp-config.json"), ""},
@@ -81,6 +82,8 @@ func clients(home string, project bool) []client {
 						}
 					}
 				}
+			case "agy":
+				c.skill = skill(path("", ".agents"))
 			case "gemini":
 				c.rule = path("", "GEMINI.md")
 			case "cursor":
@@ -328,9 +331,9 @@ func prepare(m manifest, targets []entry, undo bool) ([]change, error) {
 			if !undo && item.Kind == "mcp" && item.MCPAuth != "" && old.MCPAuth != item.MCPAuth {
 				return nil, invalid("The managed %s MCP registration uses a different credential mode. Review setup undo --client %s --dry-run before reconfiguring", item.Client, item.Client)
 			}
-			if !undo && item.Kind == "rule" && !slices.Contains(old.owners(), item.Client) {
+			if !undo && (item.Kind == "rule" || item.Kind == "skill") && !slices.Contains(old.owners(), item.Client) {
 				if item.Scope != old.Scope {
-					return nil, fmt.Errorf("rule at %s already belongs to another scope", item.Path)
+					return nil, fmt.Errorf("%s at %s already belongs to another scope", item.Kind, item.Path)
 				}
 				old.Shared = append(old.Shared, item.Client)
 				shared = true
@@ -384,7 +387,7 @@ func prepare(m manifest, targets []entry, undo bool) ([]change, error) {
 func edit(item *entry, b []byte, undo, owned bool) ([]byte, error) {
 	switch item.Kind {
 	case "skill":
-		if owned && item.Hash != digest(b) || !owned && len(b) > 0 {
+		if owned && item.Hash != digest(b) || !owned && !item.Empty {
 			return nil, fmt.Errorf("skill already exists or was edited. Preserve it and choose another scope")
 		}
 		if undo {

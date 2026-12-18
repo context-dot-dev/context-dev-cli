@@ -34,7 +34,7 @@ func (a *application) setup(init bool) *cobra.Command {
 	c := command(name, summary, 0, 0, run)
 	c.Annotations = map[string]string{"preview": "yes"}
 	f := c.PersistentFlags()
-	f.StringSliceVar(&flags.clients, "client", nil, "Clients: codex, claude-code, cursor, opencode, gemini, copilot, windsurf, openclaw, hermes, pi")
+	f.StringSliceVar(&flags.clients, "client", nil, "Clients: codex, claude-code, cursor, opencode, agy, gemini, copilot, windsurf, openclaw, hermes, pi")
 	f.BoolVar(&flags.all, "all", false, "Select all detected clients")
 	f.BoolVarP(&flags.yes, "yes", "y", false, "Apply the displayed setup without prompting (except strict mode)")
 	f.StringVar(&flags.scope, "scope", "user", "user or project")
@@ -118,6 +118,25 @@ func setupScope(flags setupFlags) (string, string, error) {
 	return user, scope, err
 }
 
+func (c client) detected(home string) bool {
+	if _, err := exec.LookPath(c.binary); err == nil {
+		return true
+	}
+	if c.name == "agy" {
+		info, err := os.Stat(c.dir)
+		return err == nil && info.IsDir()
+	}
+	// Antigravity also creates ~/.gemini. In a shared home, require
+	// Gemini CLI's own settings or executable before selecting it.
+	if c.name == "gemini" && c.dir == filepath.Join(home, ".gemini") {
+		_, err := exec.LookPath("agy")
+		if err == nil || exists(filepath.Join(c.dir, "antigravity-cli")) || exists(filepath.Join(c.dir, "config", "skills")) {
+			return exists(c.mcp)
+		}
+	}
+	return exists(c.dir)
+}
+
 func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, error) {
 	if flags.installOnly {
 		if flags.skipInstall || flags.all || len(flags.clients) > 0 || flags.withMCP || flags.scope != "user" {
@@ -171,8 +190,7 @@ func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, erro
 				continue
 			}
 			if len(flags.clients) != 0 {
-				// Several clients can read the same project AGENTS.md. Keep its
-				// one managed block until the last configured client is removed.
+				// Keep shared skills and instructions until the last owner is removed.
 				remaining := slices.DeleteFunc(item.owners(), func(name string) bool {
 					return slices.Contains(flags.clients, name)
 				})
@@ -194,7 +212,7 @@ func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, erro
 			if !slices.Contains(flags.clients, cl.name) {
 				continue
 			}
-		} else if _, e := exec.LookPath(cl.binary); e != nil && !exists(known[i].dir) {
+		} else if !known[i].detected(user) {
 			continue
 		}
 		add := func(kind, path string) {
@@ -435,7 +453,7 @@ func (a *application) chooseAgents(flags *setupFlags) (bool, error) {
 	}
 	var detected []string
 	for _, cl := range clients(home, false) {
-		if _, err := exec.LookPath(cl.binary); err == nil || exists(cl.dir) {
+		if cl.detected(home) {
 			detected = append(detected, cl.name)
 		}
 	}

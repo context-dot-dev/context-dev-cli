@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/context-dot-dev/context-dev-cli/v2/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/tailscale/hujson"
@@ -78,6 +80,135 @@ func TestInstallIdempotentAndUndo(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravitySkill(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
+	t.Setenv("GEMINI_CLI_HOME", t.TempDir())
+	path := filepath.Join(home, ".gemini/config/skills/context-web/SKILL.md")
+	invoke(t, a, 2, "setup", "mcp", "--client", "agy", "--yes")
+	invoke(t, a, 2, "setup", "defaults", "--client", "agy", "--strict", "--confirm-strict")
+	invoke(t, a, 0, "setup", "--client", "agy", "--dry-run")
+	if exists(path) {
+		t.Fatal("preview wrote the skill")
+	}
+	invoke(t, a, 0, "setup", "--client", "agy", "--yes")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || textFile(t, path) != string(skills.Web) {
+		t.Fatal("expected a standalone copy of the embedded skill", err)
+	}
+	out, _ := invoke(t, a, 0, "setup", "status", "--client", "agy")
+	if strings.TrimSpace(out) != "agy  skill  installed  "+path {
+		t.Fatal(out)
+	}
+	// Simulate a skill installed by an older CLI.
+	state, err := readState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, item := range state {
+		writeTestFile(t, item.Path, "previous version")
+		item.Hash = digest([]byte("previous version"))
+		state[key] = item
+	}
+	if err := applyChanges(nil, state); err != nil {
+		t.Fatal(err)
+	}
+	invoke(t, a, 0, "setup", "refresh", "--client", "agy", "--yes")
+	if textFile(t, path) != string(skills.Web) {
+		t.Fatal("refresh did not update the standalone skill")
+	}
+	invoke(t, a, 0, "setup", "undo", "--client", "agy", "--yes")
+	if exists(path) {
+		t.Fatal("undo left the standalone skill behind")
+	}
+	for _, content := range []string{"", string(skills.Web)} {
+		writeTestFile(t, path, content)
+		invoke(t, a, 1, "setup", "--client", "agy", "--yes")
+		invoke(t, a, 0, "setup", "undo", "--client", "agy", "--yes")
+		if textFile(t, path) != content {
+			t.Fatal("changed an unmanaged skill")
+		}
+	}
+}
+
+func TestAntigravityDiscovery(t *testing.T) {
+	home := isolate(t)
+	t.Setenv("PATH", t.TempDir())
+	a := testApp(t, nil)
+	a.interactive = true
+	gemini := filepath.Join(home, ".gemini")
+	if err := os.MkdirAll(filepath.Join(gemini, "antigravity-cli"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	a.in = strings.NewReader("q\n")
+	_, prompt := invoke(t, a, 0, "init")
+	if !strings.Contains(prompt, "Detected  agy\n") {
+		t.Fatal(prompt)
+	}
+	out, _ := invoke(t, a, 0, "setup", "--all", "--dry-run")
+	if !strings.Contains(out, "Install agy skill") || strings.Contains(out, "Install gemini") {
+		t.Fatal(out)
+	}
+	out, _ = invoke(t, a, 0, "setup", "--client", "gemini", "--dry-run")
+	if !strings.Contains(out, "Install gemini rule") {
+		t.Fatal(out)
+	}
+	writeTestFile(t, filepath.Join(gemini, "settings.json"), "{}")
+	out, _ = invoke(t, a, 0, "setup", "--all", "--dry-run")
+	if !strings.Contains(out, "Install gemini rule") || !strings.Contains(out, "Install agy skill") {
+		t.Fatal(out)
+	}
+}
+
+func TestAntigravityBinaryDiscovery(t *testing.T) {
+	home := isolate(t)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	a := testApp(t, nil)
+	for _, name := range []string{"agy", "gemini"} {
+		exe := filepath.Join(bin, name)
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		if err := os.WriteFile(exe, nil, 0700); err != nil {
+			t.Fatal(err)
+		}
+		invoke(t, a, 0, "setup", "--all", "--yes")
+		if !exists(filepath.Join(home, ".gemini/config/skills/context-web/SKILL.md")) ||
+			exists(filepath.Join(home, ".gemini/GEMINI.md")) != (name == "gemini") {
+			t.Fatalf("unexpected setup after adding %s to PATH", name)
+		}
+		out, _ := invoke(t, a, 0, "setup", "--all", "--dry-run")
+		if strings.Contains(out, "Install") {
+			t.Fatal("setup discovered another client from its own files", out)
+		}
+	}
+}
+
+func TestAntigravitySharesProjectSkillWithCodex(t *testing.T) {
+	isolate(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	a := testApp(t, nil)
+	path := filepath.Join(project, ".agents/skills/context-web/SKILL.md")
+	invoke(t, a, 0, "setup", "--scope", "project", "--client", "agy", "--yes")
+	if exists(filepath.Join(project, "AGENTS.md")) || textFile(t, path) != string(skills.Web) {
+		t.Fatal("expected only the project skill")
+	}
+	invoke(t, a, 0, "setup", "skills", "--scope", "project", "--client", "codex", "--yes")
+	for _, client := range []string{"agy", "codex"} {
+		out, _ := invoke(t, a, 0, "setup", "status", "--scope", "project", "--client", client)
+		if !strings.Contains(out, client+"  skill  installed") || textFile(t, path) != string(skills.Web) {
+			t.Fatal(out)
+		}
+		invoke(t, a, 0, "setup", "undo", "--scope", "project", "--client", client, "--yes")
+	}
+	if exists(path) {
+		t.Fatal("last owner removed but project skill remains")
+	}
+}
+
 func TestCustomAgentHomesStaySeparateFromProjects(t *testing.T) {
 	home := isolate(t)
 	a := testApp(t, nil)
