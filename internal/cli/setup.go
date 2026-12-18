@@ -19,6 +19,11 @@ type setupFlags struct {
 	all, yes, browser, offline, strict, confirmStrict, skipInstall, migrate, withMCP, installOnly bool
 }
 
+const (
+	probeQuery = "Context.dev web search"
+	probePage  = "https://docs.context.dev/introduction"
+)
+
 func (a *application) setup(init bool) *cobra.Command {
 	var flags setupFlags
 	name, summary := "setup", "Manage agent skills, routing preferences and MCP"
@@ -300,7 +305,7 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	}
 	check := flags.strict || kind == "init" && !flags.offline
 	if check {
-		plan = append(plan, "Verify with anonymous search for 'Example Domain' and a Markdown read of https://example.com")
+		plan = append(plan, "Verify with anonymous search for '"+probeQuery+"' and a Markdown read of "+probePage)
 	}
 	plan = append(plan, notes...)
 	if len(plan) == 0 {
@@ -378,7 +383,7 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 		result += "\nAnonymous search and scrape passed."
 	}
 	if kind == "init" && !flags.installOnly {
-		result += "\nTry  context-dev scrape example.com"
+		result += "\nTry  context-dev scrape " + probePage + " --anonymous"
 		if !flags.browser && a.clientID != "" {
 			result += "\nConnect an account with  context-dev login"
 		}
@@ -477,14 +482,14 @@ func (a *application) probe(ctx context.Context) error {
 	probe.check = true
 	probe.opts.anonymous = true
 	probe.opts.profile = ""
-	search, err := probe.request(ctx, "search", object{"query": "Example Domain", "index": object{"id": "web"}, "limit": 1})
+	search, err := probe.request(ctx, "search", object{"query": probeQuery, "index": object{"id": "web"}, "limit": 1})
 	if err != nil {
 		return err
 	}
 	if _, ok := search["results"].([]any); !ok {
 		return badResponse("search")
 	}
-	page, err := probe.request(ctx, "scrape", object{"url": "https://example.com", "formats": object{"markdown": true}})
+	page, err := probe.request(ctx, "scrape", object{"url": probePage, "formats": object{"markdown": true}})
 	if err != nil {
 		return err
 	}
@@ -520,6 +525,6 @@ func (a *application) doctor() *cobra.Command {
 		}
 		return a.report(diagnostics, strings.Join(lines, "\n"))
 	})
-	c.Flags().BoolVar(&live, "live", false, "Run two anonymous public requests against example.com and search")
+	c.Flags().BoolVar(&live, "live", false, "Verify anonymous search and a Markdown read of Context.dev docs")
 	return c
 }

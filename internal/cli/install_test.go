@@ -147,10 +147,20 @@ func TestSetupOffersOptionalLoginOnlyWhenInteractive(t *testing.T) {
 		if r.Header.Get("Authorization") != "" || !strings.HasPrefix(r.Header.Get("User-Agent"), "ContextDev/CLI-Check ") {
 			t.Error("probe must be anonymous and distinguishable from real use")
 		}
+		var payload object
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
 		switch r.URL.Path {
 		case "/v1/search":
+			if payload["query"] != "Context.dev web search" {
+				t.Error("unexpected setup query")
+			}
 			io.WriteString(w, `{"results":[]}`)
 		case "/v1/web/scrape":
+			if payload["url"] != "https://docs.context.dev/introduction" {
+				t.Error("unexpected setup URL")
+			}
 			io.WriteString(w, `{"markdown":{"success":true,"data":"Hello"}}`)
 		default:
 			t.Error("unexpected login request", r.URL.Path)
