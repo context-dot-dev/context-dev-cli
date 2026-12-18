@@ -1,155 +1,45 @@
-name: CI
+name: CLI
 on:
   push:
-    branches:
-      - '**'
-      - '!integrated/**'
-      - '!stl-preview-head/**'
-      - '!stl-preview-base/**'
-      - '!generated'
-      - '!codegen/**'
-      - 'codegen/stl/**'
+    branches: [main]
   pull_request:
-    branches-ignore:
-      - 'stl-preview-head/**'
-      - 'stl-preview-base/**'
-
-env:
-  GOPRIVATE: github.com/context-dot-dev/context-go-sdk/v2,github.com/stainless-sdks/context.dev-go/v2
-
+permissions:
+  contents: read
 jobs:
-  lint:
-    timeout-minutes: 10
-    name: lint
-    runs-on: ${{ startsWith(github.repository, 'stainless-sdks/') && 'depot-ubuntu-24.04' || 'ubuntu-latest' }}
-    if: (github.event_name == 'push' || github.event.pull_request.head.repo.fork) && (github.event_name != 'push' || github.event.head_commit.message != 'codegen metadata')
-
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - name: Authenticate git for the private Go SDK repo
-        if: github.repository == 'context-dot-dev/context-dev-cli-staging'
-        env:
-          GO_MODULE_REPO: context-dot-dev/context-go-sdk-staging
-          GO_REPO_READ_TOKEN: ${{ secrets.GO_REPO_READ_TOKEN }}
-        run: |
-          # actions/checkout persists an Authorization header for all of github.com in the
-          # workspace git config, which overrides URL-embedded credentials. A repo-scoped
-          # extraheader is a longer URL match, so it takes precedence for the Go SDK repo.
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GO_REPO_READ_TOKEN" | base64 -w0)"
-          git config --global "http.https://github.com/${GO_MODULE_REPO}.extraheader" "$auth_header"
-          git config --global "http.https://github.com/${GO_MODULE_REPO}.git.extraheader" "$auth_header"
-
-      - uses: ./.github/actions/setup-go
-        with:
-          stainless-api-key: ${{ secrets.STAINLESS_API_KEY }}
-
-      - name: Link staging branch
-        if: github.repository == 'stainless-sdks/context.dev-cli'
-        run: |
-          ./scripts/link 'github.com/stainless-sdks/context.dev-go/v2@${{ github.ref_name }}' || true
-
-      - name: Bootstrap
-        run: ./scripts/bootstrap
-
-      - name: Run lints
-        run: ./scripts/lint
-
-  build:
-    timeout-minutes: 10
-    name: build
-    permissions:
-      contents: read
-      id-token: write
-    runs-on: ${{ startsWith(github.repository, 'stainless-sdks/') && 'depot-ubuntu-24.04' || 'ubuntu-latest' }}
-    if: (github.event_name == 'push' || github.event.pull_request.head.repo.fork) && (github.event_name != 'push' || github.event.head_commit.message != 'codegen metadata')
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - name: Authenticate git for the private Go SDK repo
-        if: github.repository == 'context-dot-dev/context-dev-cli-staging'
-        env:
-          GO_MODULE_REPO: context-dot-dev/context-go-sdk-staging
-          GO_REPO_READ_TOKEN: ${{ secrets.GO_REPO_READ_TOKEN }}
-        run: |
-          # actions/checkout persists an Authorization header for all of github.com in the
-          # workspace git config, which overrides URL-embedded credentials. A repo-scoped
-          # extraheader is a longer URL match, so it takes precedence for the Go SDK repo.
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GO_REPO_READ_TOKEN" | base64 -w0)"
-          git config --global "http.https://github.com/${GO_MODULE_REPO}.extraheader" "$auth_header"
-          git config --global "http.https://github.com/${GO_MODULE_REPO}.git.extraheader" "$auth_header"
-
-      - uses: ./.github/actions/setup-go
-        with:
-          stainless-api-key: ${{ secrets.STAINLESS_API_KEY }}
-
-      - name: Link staging branch
-        if: github.repository == 'stainless-sdks/context.dev-cli'
-        run: |
-          ./scripts/link 'github.com/stainless-sdks/context.dev-go/v2@${{ github.ref_name }}' || true
-
-      - name: Bootstrap
-        run: ./scripts/bootstrap
-
-      - name: Run goreleaser
-        uses: goreleaser/goreleaser-action@9ed2f89a662bf1735a48bc8557fd212fa902bebf # v6.1.0
-        with:
-          version: latest
-          args: release --snapshot --clean --skip=publish
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Get GitHub OIDC Token
-        if: |-
-          github.repository == 'stainless-sdks/context.dev-cli' &&
-          !startsWith(github.ref, 'refs/heads/stl/')
-        id: github-oidc
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
-        with:
-          script: core.setOutput('github_token', await core.getIDToken());
-
-      - name: Upload tarball
-        if: |-
-          github.repository == 'stainless-sdks/context.dev-cli' &&
-          !startsWith(github.ref, 'refs/heads/stl/')
-        env:
-          URL: https://pkg.stainless.com/s
-          AUTH: ${{ steps.github-oidc.outputs.github_token }}
-          SHA: ${{ github.sha }}
-        run: ./scripts/utils/upload-artifact.sh
-
   test:
-    timeout-minutes: 10
-    name: test
-    runs-on: ${{ startsWith(github.repository, 'stainless-sdks/') && 'depot-ubuntu-24.04' || 'ubuntu-latest' }}
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - name: Authenticate git for the private Go SDK repo
-        if: github.repository == 'context-dot-dev/context-dev-cli-staging'
-        env:
-          GO_MODULE_REPO: context-dot-dev/context-go-sdk-staging
-          GO_REPO_READ_TOKEN: ${{ secrets.GO_REPO_READ_TOKEN }}
-        run: |
-          # actions/checkout persists an Authorization header for all of github.com in the
-          # workspace git config, which overrides URL-embedded credentials. A repo-scoped
-          # extraheader is a longer URL match, so it takes precedence for the Go SDK repo.
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GO_REPO_READ_TOKEN" | base64 -w0)"
-          git config --global "http.https://github.com/${GO_MODULE_REPO}.extraheader" "$auth_header"
-          git config --global "http.https://github.com/${GO_MODULE_REPO}.git.extraheader" "$auth_header"
-
-      - uses: ./.github/actions/setup-go
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          stainless-api-key: ${{ secrets.STAINLESS_API_KEY }}
-
-      - name: Link staging branch
-        if: github.repository == 'stainless-sdks/context.dev-cli'
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+      - if: runner.os == 'Linux'
         run: |
-          ./scripts/link 'github.com/stainless-sdks/context.dev-go/v2@${{ github.ref_name }}' || true
-
-      - name: Bootstrap
-        run: ./scripts/bootstrap
-
-      - name: Run tests
-        run: ./scripts/test
+          test -z "$(gofmt -l cmd internal skills)"
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+          go test -race ./...
+          sh -n packaging/install.sh
+          shellcheck packaging/install.sh
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/package.mjs 2.0.0-rc.1 --local
+      - run: node scripts/smoke-npx.mjs 2.0.0-rc.1
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          [void][ScriptBlock]::Create((Get-Content packaging/install.ps1 -Raw))
+          .\dist\2.0.0-rc.1\release\context-dev-windows-amd64.exe search example --dry-run
+      - if: runner.os == 'Linux'
+        run: node --test scripts/*.test.mjs

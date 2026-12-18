@@ -1,0 +1,32 @@
+name: Review public OpenAPI changes
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: |
+          node scripts/sync-openapi.mjs
+          git diff -- internal/cli/contract.json > contract.patch
+          if test -s contract.patch; then
+            echo 'Public API changed. Run ./scripts/update-contract from a clone to open the review PR.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Contract is current.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: contract-diff
+          path: contract.patch
+      - run: go test ./...
+      - run: node --test scripts/contract.test.mjs

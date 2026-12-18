@@ -1,0 +1,483 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/pelletier/go-toml/v2"
+	"github.com/tailscale/hujson"
+)
+
+func writeTestFile(t *testing.T, p, s string) {
+	t.Helper()
+	if err := atomicWrite(p, []byte(s), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+func textFile(t *testing.T, p string) string {
+	t.Helper()
+	b, e := os.ReadFile(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return string(b)
+}
+func TestInstallIdempotentAndUndo(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
+	all := "codex,claude-code,opencode,pi,gemini,hermes,copilot,windsurf,cursor,openclaw"
+	rule := filepath.Join(home, ".codex", "AGENTS.md")
+	writeTestFile(t, rule, "# Personal\n")
+	invoke(t, a, 0, "setup", "--client", all, "--dry-run")
+	if exists(filepath.Join(home, ".claude")) {
+		t.Fatal("dry run wrote files")
+	}
+	invoke(t, a, 2, "setup", "--client", all, "--no-input")
+	invoke(t, a, 0, "setup", "--client", all, "--yes")
+	before := textFile(t, rule)
+	out, _ := invoke(t, a, 0, "setup", "--client", all, "--agent", "-y")
+	if decode(t, out)["changed"] != float64(0) || textFile(t, rule) != before {
+		t.Fatal("setup was not idempotent")
+	}
+	t.Setenv("CONTEXT_DEV_API_KEY", "do-not-write")
+	invoke(t, a, 0, "setup", "mcp", "--client", all, "--yes")
+	invoke(t, a, 0, "setup", "mcp", "--client", all, "--yes")
+	state, e := readState()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(state) != 22 {
+		t.Fatalf("got %d managed entries", len(state))
+	}
+	for _, entry := range state {
+		if strings.Contains(textFile(t, entry.Path), "do-not-write") {
+			t.Fatal("credential in settings")
+		}
+	}
+	writeTestFile(t, rule, before+"Keep this note.\n")
+	invoke(t, a, 0, "setup", "undo", "--client", "codex", "-y")
+	if textFile(t, rule) != "# Personal\nKeep this note.\n" {
+		t.Fatal("lost existing or added instructions")
+	}
+	if !exists(filepath.Join(home, ".claude", "CLAUDE.md")) {
+		t.Fatal("removed another agent's config")
+	}
+	invoke(t, a, 0, "setup", "undo", "-y")
+	for _, entry := range state {
+		if entry.Path != rule && exists(entry.Path) {
+			t.Errorf("left behind %s: %s", entry.Path, textFile(t, entry.Path))
+		}
+	}
+}
+func TestCustomAgentHomesStaySeparateFromProjects(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
+	config, project := t.TempDir(), t.TempDir()
+	t.Chdir(project)
+	t.Setenv("GEMINI_CLI_HOME", filepath.Join(config, "gemini home"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(config, "claude"))
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(config, "pi"))
+	t.Setenv("OPENCLAW_HOME", filepath.Join(config, "claw"))
+	t.Setenv("OPENCLAW_PROFILE", "Team-X")
+	const all = "gemini,claude-code,pi,openclaw"
+	invoke(t, a, 0, "setup", "--client", all, "--yes")
+	invoke(t, a, 0, "setup", "mcp", "--client", "gemini,claude-code", "--anonymous", "--yes")
+	for _, rel := range []string{
+		"gemini home/.gemini/GEMINI.md", "gemini home/.gemini/settings.json",
+		"gemini home/.gemini/skills/context-web/SKILL.md",
+		"claude/.claude.json", "claude/CLAUDE.md", "pi/AGENTS.md", "pi/skills/context-web/SKILL.md",
+		"claw/.openclaw-Team-X/skills/context-web/SKILL.md",
+	} {
+		if !exists(filepath.Join(config, rel)) {
+			t.Errorf("agent will not find %s", rel)
+		}
+	}
+	if exists(filepath.Join(home, ".claude.json")) || exists(filepath.Join(home, ".pi")) || exists(filepath.Join(home, ".openclaw")) {
+		t.Error("wrote outside selected agent homes")
+	}
+	// A general instruction to prefer MCP can steer a shell agent into an
+	// unrelated hosted connector. Keep Gemini's tool IDs in its own rule.
+	for _, rel := range []string{"gemini home/.gemini/GEMINI.md", "pi/AGENTS.md", "claude/CLAUDE.md"} {
+		rule := textFile(t, filepath.Join(config, rel))
+		for _, tool := range []string{"mcp_context-dev_search", "mcp_context-dev_scrape"} {
+			if strings.Contains(rule, tool) != strings.HasSuffix(rel, "GEMINI.md") {
+				t.Errorf("incorrect tool preference in %s", rel)
+			}
+		}
+	}
+	t.Setenv("OPENCLAW_STATE_DIR", filepath.Join(config, "other"))
+	invoke(t, a, 0, "setup", "--client", "openclaw", "--yes")
+	if !exists(filepath.Join(config, "other", "skills", "context-web", "SKILL.md")) {
+		t.Error("explicit state directory must take precedence over the OpenClaw profile")
+	}
+	invoke(t, a, 0, "setup", "--scope", "project", "--client", all, "--yes")
+	invoke(t, a, 0, "setup", "undo", "--scope", "user", "--client", all, "--yes")
+	for _, dir := range []string{"", ".pi", ".claude", ".gemini"} {
+		if !exists(filepath.Join(project, dir, "skills", "context-web", "SKILL.md")) {
+			t.Errorf("custom agent home affected project skill in %s", dir)
+		}
+	}
+	if err := filepath.WalkDir(config, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			t.Errorf("undo left %s behind", p)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnsafeSetupFailsBeforeWrites(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
+	for _, args := range [][]string{
+		{"setup", "--client", "no-such-tool"}, {"setup", "--client", "codex", "--all"},
+		{"setup", "defaults", "--strict", "-y"}, {"setup", "defaults", "--strict", "--client", "cursor", "--confirm-strict"},
+		{"setup", "defaults", "--client", "codex", "--strict", "--yes", "--agent"},
+		{"setup", "mcp", "--scope", "project"}, {"setup", "--scope", "profile"},
+	} {
+		invoke(t, a, 2, args...)
+	}
+	rule := filepath.Join(home, ".codex", "AGENTS.md")
+	writeTestFile(t, rule, "<!-- context-dev:start -->\ncustom\n")
+	invoke(t, a, 1, "setup", "--client", "claude-code,codex", "-y")
+	if exists(filepath.Join(home, ".claude", "CLAUDE.md")) {
+		t.Fatal("partial configuration")
+	}
+	if e := os.Remove(rule); e != nil {
+		t.Fatal(e)
+	}
+	invoke(t, a, 0, "setup", "--client", "codex", "-y")
+	skill := filepath.Join(home, ".agents", "skills", "context-web", "SKILL.md")
+	writeTestFile(t, skill, "user-owned")
+	invoke(t, a, 1, "setup", "undo", "-y")
+	if textFile(t, skill) != "user-owned" {
+		t.Fatal("removed an edited skill")
+	}
+}
+
+func TestSharedProjectInstructions(t *testing.T) {
+	isolate(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	a := testApp(t, nil)
+	rule := filepath.Join(project, "AGENTS.md")
+	writeTestFile(t, rule, "Keep this file.")
+	args := []string{"setup", "--client", "codex,hermes,openclaw,pi", "--scope", "project", "--yes", "--json"}
+	invoke(t, a, 0, args...)
+	out, _ := invoke(t, a, 0, args...)
+	if decode(t, out)["changed"] != float64(0) || strings.Count(textFile(t, rule), routingRule) != 1 {
+		t.Fatal("expected one stable shared block")
+	}
+	invoke(t, a, 0, "setup", "--client", "opencode", "--scope", "project", "--yes")
+	invoke(t, a, 0, "setup", "undo", "--client", "codex,pi,hermes,openclaw", "--scope", "project", "--yes")
+	if !strings.Contains(textFile(t, rule), routingRule) {
+		t.Fatal("removed the rule while OpenCode still uses it")
+	}
+	invoke(t, a, 0, "setup", "undo", "--scope", "project", "--yes")
+	if textFile(t, rule) != "Keep this file." {
+		t.Fatal("project not restored")
+	}
+	hermes := filepath.Join(project, ".hermes.md")
+	writeTestFile(t, hermes, "Other rules")
+	invoke(t, a, 0, "setup", "--scope", "project", "--client", "hermes", "--yes")
+	if !strings.Contains(textFile(t, hermes), routingRule) || textFile(t, rule) != "Keep this file." {
+		t.Fatal("ignored client-specific instructions")
+	}
+}
+
+func TestMCPRegistrationKeepsCredentialMode(t *testing.T) {
+	for _, mode := range []string{"--anonymous", "--profile=work"} {
+		t.Run(mode, func(t *testing.T) {
+			isolate(t)
+			a := testApp(t, nil)
+			t.Setenv("CONTEXT_DEV_API_KEY", "never-write-this")
+			args := []string{"setup", "mcp", "--client", "codex,claude-code,opencode,gemini,cursor,windsurf,copilot", "--yes", "--json"}
+			invoke(t, a, 0, append(args, mode)...)
+			out, _ := invoke(t, a, 0, args...)
+			if decode(t, out)["changed"] != float64(0) {
+				t.Fatal("unrequested credential change", out)
+			}
+			invoke(t, a, 2, append(args, "--profile=other")...)
+			state, err := readState()
+			if err != nil || len(state) != 7 {
+				t.Fatal(err, len(state))
+			}
+			for _, entry := range state {
+				b := textFile(t, entry.Path)
+				if !strings.Contains(b, mode) || strings.Contains(b, "never-write-this") {
+					t.Fatal(entry.Client)
+				}
+			}
+			invoke(t, a, 0, "setup", "undo", "--yes")
+			for _, entry := range state {
+				if exists(entry.Path) {
+					t.Fatal("left a registration behind", entry.Client)
+				}
+			}
+		})
+	}
+}
+func TestTOMLStrictMCPAndUndo(t *testing.T) {
+	for _, original := range []string{"", "[model]\nweb_search = 'live'\n", "# preferences\nweb_search = 'cached' # keep\n[projects]\n", "web_search = \"disabled\"\n"} {
+		t.Run(original, func(t *testing.T) {
+			home := isolate(t)
+			path := filepath.Join(home, ".codex", "config.toml")
+			if original != "" {
+				writeTestFile(t, path, original)
+			}
+			m := manifest{}
+			for _, kind := range []string{"mcp", "strict"} {
+				changes, e := prepare(m, []entry{{Client: "codex", Kind: kind, Path: path, Scope: "user"}}, false)
+				if e != nil {
+					t.Fatal(e)
+				}
+				if e = applyChanges(changes, m); e != nil {
+					t.Fatal(e)
+				}
+			}
+			var v object
+			b := textFile(t, path)
+			if toml.Unmarshal([]byte(b), &v) != nil || v["web_search"] != "disabled" || obj(v["mcp_servers"])["context-dev"] == nil {
+				t.Fatal(b)
+			}
+			items, _, e := targets("undo", setupFlags{scope: "user"}, m)
+			if e != nil {
+				t.Fatal(e)
+			}
+			changes, e := prepare(m, items, true)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = applyChanges(changes, m); e != nil {
+				t.Fatal(e)
+			}
+			if original == "" {
+				if exists(path) {
+					t.Error("created config left behind")
+				}
+			} else if textFile(t, path) != original {
+				t.Errorf("user settings changed: %q", textFile(t, path))
+			}
+		})
+	}
+}
+func TestClaudeRespectsExistingDeniesAndComments(t *testing.T) {
+	for _, input := range []string{`{}`, `{"permissions":{"deny":["WebFetch","Bash(rm *)"]}}`, "{\n // hello\n \"permissions\": {\"allow\": [\"Read\"],},\n}"} {
+		m := entry{Client: "claude-code", Kind: "strict"}
+		next, e := editJSON(&m, []byte(input), false, false)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if bytes.Count(next, []byte("WebSearch")) != 1 || bytes.Count(next, []byte("WebFetch")) != 1 {
+			t.Fatal(string(next))
+		}
+		next, e = editJSON(&m, next, false, true)
+		if e != nil {
+			t.Fatal(e)
+		}
+		changed := append([]byte(`{"unrelated":true,`), next[1:]...)
+		after, e := editJSON(&m, changed, true, true)
+		if e != nil {
+			t.Fatal(e)
+		}
+		raw, e := hujson.Standardize(bytes.Clone(after))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if strings.Contains(input, "hello") && !bytes.Contains(after, []byte("hello")) {
+			t.Fatal("comment lost")
+		}
+		if strings.Contains(input, "WebFetch") != bytes.Contains(raw, []byte("WebFetch")) || bytes.Contains(raw, []byte("WebSearch")) || decode(t, string(raw))["unrelated"] != true {
+			t.Errorf("%s -> %s", input, raw)
+		}
+	}
+}
+func TestAtomicRollback(t *testing.T) {
+	dir := isolate(t)
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	writeTestFile(t, b, "concurrent edit")
+	changes := []change{{entry: entry{Path: a}, mode: 0600, after: []byte("added")}, {entry: entry{Path: b}, mode: 0600, after: []byte("wrong")}}
+	if err := applyChanges(changes, manifest{}); err == nil {
+		t.Fatal("missed collision")
+	}
+	if exists(a) || textFile(t, b) != "concurrent edit" {
+		t.Fatal("rollback failed")
+	}
+}
+func TestMCPDiscoveryAndInputBoundary(t *testing.T) {
+	isolate(t)
+	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/search" {
+			var body object
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body["query"] != "battery recycling" ||
+				obj(obj(body["index"])["date"])["from"] != "2026-12-10T00:00:00Z" || r.Header.Get("Authorization") != "" {
+				t.Error("unexpected search request", body)
+			}
+			fmt.Fprint(w, `{"results":[]}`)
+			return
+		}
+		if r.Method != "POST" || r.URL.Path != "/v1/web/scrape" || r.Header.Get("Authorization") != "" {
+			t.Error("unexpected MCP request")
+		}
+		var params object
+		if json.NewDecoder(r.Body).Decode(&params) != nil || params["url"] != "https://example.com" {
+			t.Error("unexpected MCP input")
+		}
+		fmt.Fprint(w, `{"markdown":{"success":true,"data":"public page"}}`)
+	})
+	t.Setenv("CONTEXT_DEV_API_KEY", "must-be-ignored")
+	a.opts.anonymous = true
+	a.opts.timeout = time.Second
+	client := mcp.NewClient(&mcp.Implementation{Name: "cli-test", Version: "1"}, nil)
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	server, e := a.server().Connect(ctx, serverTransport, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer server.Close()
+	session, e := client.Connect(ctx, clientTransport, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer session.Close()
+	tools, e := session.ListTools(ctx, nil)
+	if e != nil || len(tools.Tools) != 3 {
+		t.Fatal(e, tools)
+	}
+	for _, tool := range tools.Tools {
+		switch tool.Name {
+		case "search", "scrape":
+			if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+				t.Fatal("anonymous read missing a read-only hint", tool.Name)
+			}
+		case "enrich":
+		default:
+			t.Fatal(tool.Name)
+		}
+	}
+	search, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "search", Arguments: object{"query": "battery recycling", "since": "7d"}})
+	if err != nil || search.IsError {
+		t.Fatal("invalid MCP search", err, search)
+	}
+	for _, args := range []object{{"url": "-"}, {"url": "--help"}, {"url": "http://localhost"}, {"url": "example.com", "params": "@/etc/hosts"}} {
+		r, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "scrape", Arguments: args})
+		if e == nil && !r.IsError {
+			t.Fatal("MCP accepted invalid arguments", args)
+		}
+	}
+	r, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "scrape", Arguments: object{"url": "example.com"}})
+	if err != nil || r.IsError || len(r.Content) != 1 {
+		t.Fatalf("unusable MCP response %+v %v", r, err)
+	}
+	if obj(decode(t, r.Content[0].(*mcp.TextContent).Text)["data"])["markdown"] != "public page" {
+		t.Error("MCP returned a different result from the CLI")
+	}
+}
+func TestSchemaMetadata(t *testing.T) {
+	isolate(t)
+	app := testApp(t, nil)
+	s, _ := invoke(t, app, 0, "schema")
+	var doc struct{ Commands []object }
+	if json.Unmarshal([]byte(s), &doc) != nil || len(doc.Commands) < 15 {
+		t.Fatal("incomplete schema")
+	}
+	for key := range routes {
+		op, defs, err := operationSchema(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		schemas := obj(defs["schemas"])
+		if key == "usage" && (schemas["ScrapeRequest"] != nil || schemas["OrgUsageResponse"] == nil) {
+			t.Fatal("usage schema includes unrelated fields or lost its response")
+		}
+		raw, err := json.Marshal(object{"operation": op, "components": defs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ref := range strings.Split(string(raw), "#/components/schemas/")[1:] {
+			name, _, _ := strings.Cut(ref, `"`)
+			if schemas[name] == nil {
+				t.Fatalf("%s: unresolved reference to %s", key, name)
+			}
+		}
+	}
+}
+
+func TestProjectStatusFiltersAndDirectoryReplacement(t *testing.T) {
+	isolate(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	a := testApp(t, nil)
+	invoke(t, a, 0, "setup", "--client", "codex", "--yes")
+	invoke(t, a, 0, "setup", "--scope", "project", "--client", "codex,pi", "--yes")
+	invoke(t, a, 2, "setup", "status", "--client", "missing")
+	invoke(t, a, 2, "setup", "status", "--scope", "unknown")
+	invoke(t, a, 2, "setup", "status", "--all", "--client", "codex")
+	for _, scope := range []string{"user", "project"} {
+		out, _ := invoke(t, a, 0, "setup", "status", "--client", "codex", "--scope", scope, "--agent")
+		var result []object
+		if json.Unmarshal([]byte(out), &result) != nil || len(result) != 2 {
+			t.Fatal(out)
+		}
+		for _, item := range result {
+			if item["client"] != "codex" || (item["scope"] == "user") != (scope == "user") {
+				t.Fatal(out)
+			}
+		}
+	}
+	dir := filepath.Join(project, ".agents")
+	moved := filepath.Join(t.TempDir(), "other")
+	if e := os.Rename(dir, moved); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Symlink(moved, dir); e != nil {
+		t.Skip("symlinks unavailable", e)
+	}
+	out, _ := invoke(t, a, 0, "setup", "status", "--client", "codex", "--scope", "project")
+	if !strings.Contains(out, "unreadable") {
+		t.Fatal("status followed project symlink", out)
+	}
+	invoke(t, a, 1, "setup", "undo", "--scope", "project", "--client", "codex", "--yes")
+	if !exists(filepath.Join(moved, "skills", "context-web", "SKILL.md")) {
+		t.Fatal("undo followed project symlink")
+	}
+}
+
+func TestSchemaMatchesRunnableHelp(t *testing.T) {
+	isolate(t)
+	a := testApp(t, nil)
+	help, _ := invoke(t, a, 0, "help", "--all")
+	raw, _ := invoke(t, a, 0, "schema")
+	root := decode(t, raw)
+	var lines []string
+	var walk func(object)
+	walk = func(c object) {
+		if c["runnable"] == true {
+			lines = append(lines, fmt.Sprintf("%-48s %s\n", c["usage"], c["description"]))
+		}
+		if c["command"] == "context-dev search" {
+			if c["data_command"] != true || c["supports_dry_run"] != true || obj(obj(c["flags"])["limit"])["shorthand"] != "n" {
+				t.Fatal("missing search capabilities")
+			}
+		}
+		for _, child := range c["commands"].([]any) {
+			walk(obj(child))
+		}
+	}
+	walk(root)
+	if strings.Join(lines, "") != help {
+		t.Fatal("schema and help disagree on runnable commands", strings.Join(lines, ""), help)
+	}
+}

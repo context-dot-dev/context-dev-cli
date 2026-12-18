@@ -1,0 +1,132 @@
+// Run from the reviewed release commit. A retry can complete missing uploads
+// but must never replace a previously published asset or npm version.
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {readFileSync, realpathSync} from 'node:fs';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {setTimeout as sleep} from 'node:timers/promises';
+
+const repo = 'context-dot-dev/context-dev-cli';
+const registry = 'https://registry.npmjs.org';
+const runCommand = (tool, ...args) => execFileSync(tool, args, {encoding:'utf8', stdio:['ignore','pipe','inherit']}).trim();
+
+async function lookupPackage(name, version) {
+  const res = await fetch(registry + '/' + name.replace('/', '%2f') + '/' + version, {
+    redirect: 'error', signal: AbortSignal.timeout(30000)
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw Error('npm lookup failed for ' + name + ' (HTTP ' + res.status + ')');
+  return res.json();
+}
+
+function filesFor(root, version) {
+  const files = new Map();
+  const packages = [];
+  function asset(folder, name) {
+    const path = join(root, version, folder, name);
+    const bytes = readFileSync(path);
+    if (!bytes.length) throw Error('Empty release asset ' + name);
+    const digest = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+    files.set(name, {path, digest});
+    return bytes;
+  }
+  function addPackage(name) {
+    const file = name.substring(1).replace('/', '-') + '-' + version + '.tgz';
+    const bytes = asset('npm', file);
+    const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64');
+    packages.push({name, path:files.get(file).path, integrity});
+  }
+  for (const name of ['checksums.txt', 'context-dev.rb', 'install.sh', 'install.ps1']) asset('release', name);
+  for (const os of ['darwin','linux','win32']) {
+    for (const arch of ['arm64','x64']) {
+      const platform = os === 'win32' ? 'windows' : os;
+      const cpu = arch === 'x64' ? 'amd64' : arch;
+      asset('release', 'context-dev-' + platform + '-' + cpu + (os === 'win32' ? '.exe' : ''));
+      addPackage('@context-dot-dev/cli-' + os + '-' + arch);
+    }
+  }
+  addPackage('@context-dot-dev/cli');
+  return {files, packages};
+}
+
+export async function publish(kind, env, {root='dist', run=runCommand, lookup=lookupPackage, wait=sleep}={}) {
+  const {TAG: tag, VERIFIED_TAG: verified, GITHUB_SHA: sha} = env;
+  if (!['github','npm'].includes(kind) || env.GITHUB_REPOSITORY !== repo ||
+      !/^v2\.\d+\.\d+(-rc\.[1-9]\d*)?$/.test(tag) || !/^[0-9a-f]{40}$/.test(verified) || !/^[0-9a-f]{40}$/.test(sha)) {
+    throw Error('Expected verified release tag and commit');
+  }
+  const version = tag.slice(1);
+  const candidate = version.includes('-rc.');
+  const {files, packages} = filesFor(root, version);
+  const api = (path, ...args) => run('gh', 'api', 'repos/' + repo + '/' + path, ...args);
+  function verifyTag() {
+    if (api('git/ref/tags/' + tag, '--jq', '.object.sha') !== verified) throw Error('Signed release tag changed');
+  }
+  verifyTag();
+  // The releases list includes drafts for the write-enabled GitHub job.
+  let id = api('releases?per_page=100', '--paginate', '--jq', '.[] | select(.tag_name == "' + tag + '") | .id');
+  if (!id && kind === 'github') {
+    id = api('releases', '-X', 'POST', '-f', 'tag_name=' + tag, '-f', 'target_commitish=' + sha,
+      '-F', 'draft=true', '-F', 'generate_release_notes=true', '-F', 'prerelease=' + candidate, '--jq', '.id');
+  }
+  if (!/^\d+$/.test(id)) throw Error('Expected one GitHub release for ' + tag);
+  function inspect() {
+    const rel = JSON.parse(api('releases/' + id));
+    if (rel.tag_name !== tag || rel.prerelease !== candidate || typeof rel.draft !== 'boolean') throw Error('Unexpected release metadata');
+    const missing = new Map(files);
+    const empty = [];
+    for (const asset of rel.assets) {
+      const expected = missing.get(asset.name);
+      // GitHub can leave an empty "starter" asset after a 502. Only an
+      // unpublished, byte-free placeholder for an expected name is disposable.
+      if (expected && rel.draft && kind === 'github' && asset.state === 'starter' && asset.size === 0 && Number.isSafeInteger(asset.id)) {
+        empty.push(asset.id);
+        continue;
+      }
+      if (!expected || asset.state !== 'uploaded' || asset.digest !== expected.digest) throw Error('Release asset mismatch for ' + asset.name);
+      missing.delete(asset.name);
+    }
+    if (!rel.draft && missing.size) throw Error('Published release is incomplete');
+    return {draft:rel.draft, missing, empty};
+  }
+  const release = inspect();
+  if (kind === 'github') {
+    if (!release.draft) return;
+    for (const id of release.empty) api('releases/assets/' + id, '-X', 'DELETE');
+    if (release.missing.size) {
+      run('gh', 'release', 'upload', tag, '-R', repo, ...Array.from(release.missing.values(), f => f.path));
+    }
+    const checked = inspect();
+    if (!checked.draft || checked.missing.size) throw Error('Could not verify the complete draft');
+    verifyTag();
+    api('releases/' + id, '-X', 'PATCH', '-F', 'draft=false', '-f', 'make_latest=' + !candidate);
+    if (inspect().draft) throw Error('Release still in draft');
+    return;
+  }
+  if (release.draft) throw Error('Publish the verified GitHub release before npm');
+
+  // Check every immutable version before any write. Publish the launcher
+  // only once every native package has propagated with the expected bytes.
+  async function present(item) {
+    const info = await lookup(item.name, version);
+    if (info === null) return false;
+    if (info.name !== item.name || info.version !== version || info.dist?.integrity !== item.integrity) {
+      throw Error('npm integrity mismatch for ' + item.name + '@' + version);
+    }
+    return true;
+  }
+  const missing = [];
+  for (const item of packages) if (!await present(item)) missing.push(item);
+  for (const item of missing) {
+    verifyTag();
+    run('npm', 'publish', item.path, '--registry=' + registry, '--access', 'public', '--provenance',
+      '--ignore-scripts', '--tag', candidate ? 'next' : 'latest');
+    for (let attempt=0; !await present(item); attempt++) {
+      if (attempt === 5) throw Error('Package not visible yet. Retry this release after propagation.');
+      await wait(2000 * (attempt + 1));
+    }
+  }
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) await publish(process.argv[2], process.env);

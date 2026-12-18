@@ -1,0 +1,309 @@
+// Package cli owns the human and agent interfaces. Only contract.json is generated.
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+	"golang.org/x/term"
+)
+
+type object = map[string]any
+
+type application struct {
+	in                             io.Reader
+	out, stderr                    io.Writer
+	interactive, terminal          bool
+	check                          bool
+	version, api, issuer, clientID string
+	http                           *http.Client
+	now                            func() time.Time
+	auth                           vault
+	openBrowser                    func(string) error
+	opts                           options
+}
+type options struct {
+	agent, json, lines, anonymous, noInput, dryRun bool
+	max                                            int
+	selectFields, output, profile                  string
+	timeout                                        time.Duration
+}
+
+func newApp(version, clientID string) *application {
+	if clientID == "" {
+		clientID = os.Getenv("CONTEXT_DEV_OAUTH_CLIENT_ID")
+	}
+	return &application{in: os.Stdin, out: os.Stdout, stderr: os.Stderr,
+		interactive: term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())), terminal: term.IsTerminal(int(os.Stdout.Fd())),
+		version: version, api: "https://api.context.dev/v1", issuer: "https://www.context.dev", clientID: clientID,
+		now: time.Now, auth: systemVault{}, openBrowser: openBrowser,
+		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+type failure struct {
+	Status    int    `json:"-"`
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	RequestID string `json:"request_id,omitempty"`
+	Retry     string `json:"retry_after,omitempty"`
+}
+
+func (e *failure) Error() string { return e.Message }
+func problem(status int, code, msg string) *failure {
+	return &failure{Status: status, Code: code, Message: msg}
+}
+func invalid(format string, args ...any) error {
+	return problem(2, "INVALID_INPUT", fmt.Sprintf(format, args...))
+}
+func signIn(msg string) error {
+	return problem(3, "AUTH_REQUIRED", msg+" Run context-dev login or set CONTEXT_DEV_API_KEY.")
+}
+func Run(ctx context.Context, args []string, version, clientID string) int {
+	return newApp(version, clientID).execute(ctx, args)
+}
+func (a *application) execute(ctx context.Context, args []string) int {
+	root := a.root()
+	root.SetIn(a.in)
+	root.SetOut(a.out)
+	root.SetErr(a.stderr)
+	root.SetArgs(args)
+	_, err := root.ExecuteContextC(ctx)
+	if err == nil {
+		return 0
+	}
+	var f *failure
+	if !errors.As(err, &f) {
+		f = problem(1, "ERROR", err.Error())
+		if strings.HasPrefix(err.Error(), "unknown command") || strings.HasPrefix(err.Error(), "unknown flag") {
+			f.Status = 2
+			f.Code = "INVALID_INPUT"
+		}
+		if ctx.Err() != nil {
+			f = problem(130, "INTERRUPTED", "Operation interrupted")
+		}
+	}
+	if a.opts.json || a.opts.agent || a.opts.lines || machineFlag(args) {
+		_ = json.NewEncoder(a.stderr).Encode(object{"version": 1, "error": f})
+	} else {
+		fmt.Fprintf(a.stderr, "%s: %s\n", f.Code, clean(f.Message))
+		if f.RequestID != "" {
+			fmt.Fprintln(a.stderr, "Request ID", clean(f.RequestID))
+		}
+		if f.Retry != "" {
+			fmt.Fprintln(a.stderr, "Retry after", clean(f.Retry))
+		}
+	}
+	return f.Status
+}
+
+func machineFlag(args []string) bool {
+	for _, arg := range args {
+		switch arg {
+		case "--":
+			return false
+		case "--json", "--jsonl", "--agent":
+			return true
+		}
+	}
+	return false
+}
+
+func command(use, short string, min, max int, run func(*cobra.Command, []string) error) *cobra.Command {
+	return &cobra.Command{Use: use, Short: short, Args: func(c *cobra.Command, args []string) error {
+		if len(args) < min || len(args) > max {
+			return invalid("Usage: %s. Run %s --help for examples.", c.UseLine(), c.CommandPath())
+		}
+		return nil
+	}, RunE: run}
+}
+
+func (a *application) root() *cobra.Command {
+	root := &cobra.Command{Use: "context-dev", Short: "Search the web, read pages and enrich contacts.",
+		Long:    "Search the web, read pages and enrich contacts.\nBasic web search and Markdown or HTML scraping work without an account.",
+		Example: "  context-dev search \"Stripe webhook retries\" --site docs.stripe.com\n  context-dev scrape example.com\n  context-dev init\n  context-dev login --usage",
+		Version: a.version, SilenceUsage: true, SilenceErrors: true}
+	root.SetVersionTemplate("context-dev {{.Version}}\n")
+	root.SetFlagErrorFunc(func(_ *cobra.Command, e error) error { return invalid("%s", e) })
+	f := root.PersistentFlags()
+	o := &a.opts
+	f.BoolVar(&o.agent, "agent", false, "Bounded JSON, no prompts or color")
+	f.BoolVar(&o.json, "json", false, "Versioned JSON with request and credit metadata")
+	f.BoolVar(&o.lines, "jsonl", false, "One JSON record per result")
+	f.BoolVar(&o.noInput, "no-input", false, "Never prompt")
+	f.BoolVar(&o.anonymous, "anonymous", false, "Ignore credentials and use keyless access")
+	f.BoolVar(&o.dryRun, "dry-run", false, "Preview a data request or installation without applying it")
+	f.IntVar(&o.max, "max-chars", 0, "Maximum text characters per record (agent default 12000)")
+	f.StringVar(&o.selectFields, "select", "", "Comma-separated fields in each data record")
+	f.StringVarP(&o.output, "output", "o", "", "Save data to a new file")
+	f.StringVar(&o.profile, "profile", "", "Named OAuth credential, overriding the environment key")
+	f.DurationVar(&o.timeout, "timeout", 125*time.Second, "HTTP deadline")
+	root.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
+		if o.agent {
+			o.noInput = true
+			if !o.lines {
+				o.json = true
+			}
+			if o.max == 0 {
+				o.max = 12000
+			}
+		}
+		if o.noInput || o.json || o.lines {
+			a.interactive = false
+		}
+		if o.lines && o.json {
+			return invalid("Choose either --json or --jsonl")
+		}
+		if o.anonymous && o.profile != "" {
+			return invalid("Choose --anonymous or --profile")
+		}
+		if o.timeout <= 0 || o.max < 0 {
+			return invalid("--timeout must be positive and --max-chars cannot be negative")
+		}
+		if o.profile != "" && !profileName.MatchString(o.profile) {
+			return invalid("Invalid profile name")
+		}
+		if o.dryRun && c.Annotations["preview"] != "yes" {
+			return invalid("--dry-run is unavailable for %s", c.CommandPath())
+		}
+		if (o.output != "" || o.selectFields != "") && c.Annotations["data"] != "yes" {
+			return invalid("--output and --select require a data command")
+		}
+		return nil
+	}
+	root.AddCommand(a.search(), a.scrape(), a.enrich(), a.usage(), a.login(), a.logout(), a.status(true), a.status(false), a.setup(true), a.setup(false), a.doctor(), a.mcp(), a.update(), a.uninstall())
+	root.AddCommand(command("version", "Show the installed version", 0, 0, func(*cobra.Command, []string) error {
+		return a.report(object{"version": a.version}, "context-dev "+a.version)
+	}))
+	root.AddCommand(command("schema [command]", "Print machine-readable commands, flags and API schemas", 0, 2, func(_ *cobra.Command, args []string) error {
+		c, rest, e := root.Find(args)
+		if e != nil || len(rest) > 0 {
+			return invalid("Unknown command. Try context-dev schema")
+		}
+		result := describe(c)
+		if key := c.Annotations["operation"]; key != "" {
+			operation, components, err := operationSchema(key)
+			if err != nil {
+				return err
+			}
+			result["operation"] = operation
+			result["components"] = components
+			result["preview"] = "--dry-run validates locally and reports anonymous_allowed without reading credentials."
+		}
+		result["version"] = 1
+		result["exit_codes"] = object{"0": "success", "1": "runtime", "2": "invalid input", "3": "authentication or permission", "4": "rate or credit limit", "5": "partial", "130": "interrupted"}
+		return json.NewEncoder(a.out).Encode(result)
+	}))
+	var all bool
+	help := command("help [command]", "Show examples and flags, or list every command with --all", 0, 3, func(_ *cobra.Command, args []string) error {
+		c, rest, e := root.Find(args)
+		if e != nil || len(rest) > 0 {
+			return invalid("Unknown command")
+		}
+		if !all {
+			return c.Help()
+		}
+		var walk func(*cobra.Command)
+		walk = func(cmd *cobra.Command) {
+			if cmd.Runnable() {
+				cmd.InitDefaultHelpFlag()
+				fmt.Fprintf(a.out, "%-48s %s\n", cmd.UseLine(), cmd.Short)
+			}
+			for _, sub := range cmd.Commands() {
+				if !sub.Hidden {
+					walk(sub)
+				}
+			}
+		}
+		walk(c)
+		return nil
+	})
+	help.Flags().BoolVar(&all, "all", false, "List all commands")
+	root.SetHelpCommand(help)
+	return root
+}
+
+// Include only the transitive closure of references for this operation. A
+// usage query shouldn't consume an agent's budget with every scrape schema.
+func operationSchema(key string) (object, object, error) {
+	var spec object
+	if err := json.Unmarshal(contract, &spec); err != nil {
+		return nil, nil, err
+	}
+	op := obj(obj(spec["operations"])[key])
+	schemas := obj(obj(spec["components"])["schemas"])
+	used := object{}
+	var visit func(any)
+	visit = func(value any) {
+		switch v := value.(type) {
+		case object:
+			if name, ok := strings.CutPrefix(stringVal(v["$ref"]), "#/components/schemas/"); ok {
+				if _, seen := used[name]; !seen {
+					used[name] = schemas[name]
+					visit(used[name])
+				}
+			}
+			for _, child := range v {
+				visit(child)
+			}
+		case []any:
+			for _, child := range v {
+				visit(child)
+			}
+		}
+	}
+	visit(op)
+	return op, object{"schemas": used}, nil
+}
+
+func describe(c *cobra.Command) object {
+	flags := object{}
+	visit := func(f *pflag.Flag) {
+		if !f.Hidden {
+			info := object{"type": f.Value.Type(), "default": f.DefValue, "description": f.Usage}
+			if f.Shorthand != "" {
+				info["shorthand"] = f.Shorthand
+			}
+			flags[f.Name] = info
+		}
+	}
+	// Cobra otherwise initializes these only on the command being executed.
+	c.InitDefaultHelpFlag()
+	c.InitDefaultVersionFlag()
+	c.LocalFlags().VisitAll(visit)
+	c.InheritedFlags().VisitAll(visit)
+	children := []object{}
+	for _, sub := range c.Commands() {
+		if !sub.Hidden {
+			children = append(children, describe(sub))
+		}
+	}
+	return object{
+		"command": c.CommandPath(), "usage": c.UseLine(), "description": c.Short, "examples": c.Example,
+		"runnable": c.Runnable(), "supports_dry_run": c.Annotations["preview"] == "yes",
+		"data_command": c.Annotations["data"] == "yes", "flags": flags, "commands": children,
+	}
+}
+func (a *application) report(v any, human string) error {
+	if a.opts.json || a.opts.lines || a.opts.agent {
+		return json.NewEncoder(a.out).Encode(v)
+	}
+	_, err := fmt.Fprintln(a.out, clean(human))
+	return err
+}
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || (r >= 32 && (r < 127 || r > 159)) {
+			return r
+		}
+		return -1
+	}, s)
+}

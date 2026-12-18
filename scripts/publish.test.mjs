@@ -1,0 +1,145 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, basename} from 'node:path';
+import {publish} from './publish.mjs';
+
+function fixture(t, version='2.0.0-rc.1') {
+  const root = mkdtempSync(join(tmpdir(), 'context-release-'));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const env = {GITHUB_REPOSITORY:'context-dot-dev/context-dev-cli', GITHUB_SHA:'a'.repeat(40), TAG:'v'+version, VERIFIED_TAG:'b'.repeat(40)};
+  const github = {tag_name:env.TAG, prerelease:version.includes('-'), draft:true, assets:[]};
+  const registry = new Map();
+  const state = {github, registry, env, tagObject:env.VERIFIED_TAG, calls:[], stop: -1, created:false, writes:0};
+  const dir = join(root, version);
+  const packages = new Map();
+  for (const folder of ['npm','release']) mkdirSync(join(dir, folder), {recursive:true});
+  for (const file of ['checksums.txt','context-dev.rb','install.sh','install.ps1',
+    'context-dev-linux-arm64','context-dev-linux-amd64','context-dev-darwin-arm64','context-dev-darwin-amd64',
+    'context-dev-windows-arm64.exe','context-dev-windows-amd64.exe']) writeFileSync(join(dir,'release',file),file);
+  for (const suffix of ['-darwin-arm64','-darwin-x64','-linux-arm64','-linux-x64','-win32-arm64','-win32-x64','']) {
+    const file = 'context-dot-dev-cli'+suffix+'-'+version+'.tgz';
+    writeFileSync(join(dir,'npm',file),file);
+    packages.set(file,'@context-dot-dev/cli'+suffix);
+  }
+  function interrupt() {
+    if (state.writes === state.stop) throw Error('interrupted');
+    state.writes++;
+  }
+  function run(tool, action, ...args) {
+    state.calls.push([tool,action,...args]);
+    if (tool === 'gh' && action === 'api') {
+      const path = args[0].slice(('repos/' + env.GITHUB_REPOSITORY + '/').length);
+      if (path === 'git/ref/tags/' + env.TAG) return state.tagObject;
+      if (path === 'releases?per_page=100') return state.created ? '42' : '';
+      if (path === 'releases') {
+        assert.ok(args.includes('draft=true') && args.includes('prerelease='+github.prerelease));
+        assert.equal(state.created, false);
+        state.created = true;
+        return '42';
+      }
+      if (path === 'releases/42') {
+        if (args.includes('PATCH')) {
+          assert.equal(github.assets.length,17);
+          assert.equal(github.draft, true);
+          assert.ok(args.includes('draft=false') && args.includes('make_latest='+!github.prerelease));
+          github.draft = false;
+        }
+        return JSON.stringify(github);
+      }
+      if (path === 'releases/assets/33' && args.includes('DELETE')) {
+        assert.ok(github.draft);
+        github.assets = github.assets.filter(a => a.id !== 33);
+        return '';
+      }
+    } else if (tool === 'gh' && action === 'release') {
+      assert.deepEqual(args.slice(0,4), ['upload',env.TAG,'-R',env.GITHUB_REPOSITORY]);
+      assert.ok(github.draft);
+      for (const file of args.slice(4)) {
+        interrupt();
+        const name = basename(file);
+        assert.ok(!github.assets.some(a => a.name === name), 'duplicate upload '+name);
+        const digest = 'sha256:' + createHash('sha256').update(readFileSync(file)).digest('hex');
+        github.assets.push({name, digest, state:'uploaded'});
+      }
+      return '';
+    } else if (tool === 'npm' && action === 'publish') {
+      assert.equal(github.draft, false);
+      assert.ok(args.includes('--provenance') && args.includes('--ignore-scripts'));
+      assert.equal(args.at(-1), github.prerelease ? 'next' : 'latest');
+      const name = packages.get(basename(args[0]));
+      assert.ok(name && !registry.has(name), 'duplicate or invalid publish '+name);
+      if (name === '@context-dot-dev/cli') assert.equal(registry.size, 6);
+      interrupt();
+      const integrity = 'sha512-' + createHash('sha512').update(readFileSync(args[0])).digest('base64');
+      registry.set(name, {name, version, dist:{integrity}});
+      return '';
+    }
+    assert.fail('Unexpected command '+tool+' '+action);
+  }
+  state.lookup = name => registry.get(name) ?? null;
+  state.publish = kind => publish(kind, env, {root, run, lookup:state.lookup, wait:async () => {}});
+  state.all = async () => {
+    await state.publish('github');
+    await state.publish('npm');
+  };
+  return state;
+}
+
+test('a complete rerun resumes after each of the 17 GitHub and 7 npm interruptions', async t => {
+  for (let i=0; i<24; i++) {
+    const f = fixture(t, i%2 === 0 ? '2.0.0' : '2.0.0-rc.1');
+    f.stop = i;
+    await assert.rejects(f.all(), /interrupted/);
+    assert.equal(f.github.draft, i < 17);
+    f.stop = -1;
+    await f.all();
+    await f.all();
+    assert.equal(f.writes, 24);
+    assert.equal(f.registry.size, 7);
+    assert.equal(f.github.assets.length, 17);
+  }
+});
+
+test('a moved tag, different GitHub bytes, or npm conflict stops the release', async t => {
+  const f = fixture(t);
+  f.tagObject = 'c'.repeat(40);
+  await assert.rejects(f.all(), /tag changed/);
+  assert.equal(f.created, false);
+  f.tagObject = f.env.VERIFIED_TAG;
+  await f.publish('github');
+  f.registry.set('@context-dot-dev/cli', {name:'@context-dot-dev/cli', version:'2.0.0-rc.1', dist:{integrity:'sha512-different'}});
+  await assert.rejects(f.all(), /npm integrity mismatch/);
+  assert.equal(f.writes, 17);
+  f.github.assets[0].digest = 'sha256:bad';
+  await assert.rejects(f.all(), /asset mismatch/);
+  await assert.rejects(f.publish('npm'), /asset mismatch/);
+  f.github.assets.shift();
+  await assert.rejects(f.all(), /incomplete/);
+  assert.equal(f.writes, 17);
+});
+
+test('only failed, empty expected uploads in a draft are replaceable', async t => {
+  const f = fixture(t);
+  f.created = true;
+  const asset = {id:33, name:'install.sh', state:'starter', size:1};
+  f.github.assets.push(asset);
+  await assert.rejects(f.all(), /asset mismatch/);
+  asset.size = 0;
+  await assert.rejects(f.publish('npm'), /asset mismatch/);
+  await f.all();
+  assert.equal(f.writes, 24);
+  assert.equal(f.calls.filter(a => a.includes('DELETE')).length, 1);
+});
+
+test('never publish the launcher if a native package has not propagated', async t => {
+  const f = fixture(t);
+  f.lookup = () => null;
+  await assert.rejects(f.all(), /not visible/);
+  assert.equal(f.registry.size, 1);
+  f.lookup = name => f.registry.get(name) ?? null;
+  await f.all();
+  assert.equal(f.registry.size, 7);
+});

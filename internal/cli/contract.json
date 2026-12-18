@@ -1,0 +1,5727 @@
+{
+  "operations": {
+    "search": {
+      "method": "POST",
+      "path": "/search",
+      "request": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 5000,
+            "description": "What to search for, in plain language. Up to 500 characters, or 5000 in `ultra` mode."
+          },
+          "index": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SearchWebIndex"
+              },
+              {
+                "$ref": "#/components/schemas/SearchNewsIndex"
+              },
+              {
+                "$ref": "#/components/schemas/SearchScholarIndex"
+              },
+              {
+                "$ref": "#/components/schemas/SearchPeopleIndex"
+              },
+              {
+                "$ref": "#/components/schemas/SearchCompaniesIndex"
+              }
+            ],
+            "default": {
+              "id": "web"
+            },
+            "description": "What to search: `web`, `news`, `scholar`, `people`, or `companies`, each with its own filters. Defaults to `web`.",
+            "discriminator": {
+              "propertyName": "id",
+              "mapping": {
+                "web": "#/components/schemas/SearchWebIndex",
+                "news": "#/components/schemas/SearchNewsIndex",
+                "scholar": "#/components/schemas/SearchScholarIndex",
+                "people": "#/components/schemas/SearchPeopleIndex",
+                "companies": "#/components/schemas/SearchCompaniesIndex"
+              }
+            }
+          },
+          "timeoutOpts": {
+            "$ref": "#/components/schemas/Timeout"
+          },
+          "zdr": {
+            "type": "string",
+            "enum": [
+              "enabled",
+              "disabled"
+            ],
+            "default": "disabled",
+            "description": "`enabled` turns on zero data retention. Returns 403 `ZDR_NOT_ENABLED` unless your organization has ZDR."
+          },
+          "tags": {
+            "$ref": "#/components/schemas/RequestTags"
+          },
+          "policies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "IDs of access policies to apply. A URL must pass all of them. Access policies must be enabled for your organization."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 10,
+            "description": "Results per page."
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536,
+            "description": "`next_cursor` from the previous page. Keep the same `query`, `index`, and `limit`. Not available on `web`, which returns every result in one page."
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "#/components/schemas/SearchResponse"
+      }
+    },
+    "scrape": {
+      "method": "POST",
+      "path": "/web/scrape",
+      "request": {
+        "$ref": "#/components/schemas/ScrapeRequest"
+      },
+      "response": {
+        "$ref": "#/components/schemas/ScrapeResponse"
+      }
+    },
+    "enrich": {
+      "method": "POST",
+      "path": "/people/enrich",
+      "request": {
+        "$ref": "#/components/schemas/PersonEnrichmentRequest"
+      },
+      "response": {
+        "$ref": "#/components/schemas/PersonEnrichmentResponse"
+      }
+    },
+    "usage": {
+      "method": "GET",
+      "path": "/org/usage",
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "response": {
+        "$ref": "#/components/schemas/OrgUsageResponse"
+      }
+    },
+    "history": {
+      "method": "GET",
+      "path": "/org/usage/history",
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the range. Defaults to 24 hours before `to` for `hour`, 30 days for `day`, and 366 days for `month`."
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "End of the range. Defaults to now."
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "hour",
+              "day",
+              "month"
+            ],
+            "default": "day",
+            "description": "Bucket size. `hour` covers up to 7 days; `day` and `month` cover up to 366 days."
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "path",
+              "key_id",
+              "status_code"
+            ],
+            "description": "Split each bucket by endpoint path, API key, or HTTP status code."
+          }
+        },
+        "required": []
+      },
+      "response": {
+        "$ref": "#/components/schemas/UsageHistoryResponse"
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CacheMetadata": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "hit",
+              "miss",
+              "zdr"
+            ],
+            "description": "`hit` when served from cache, `miss` when fetched fresh, `zdr` when zero data retention bypassed the cache."
+          },
+          "age_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Age of the cached data, in milliseconds. `0` for `miss` and `zdr`."
+          }
+        },
+        "required": [
+          "status",
+          "age_ms"
+        ],
+        "additionalProperties": false,
+        "description": "Cache status of this response."
+      },
+      "KeyMetadata": {
+        "type": "object",
+        "properties": {
+          "credits_consumed": {
+            "type": "integer",
+            "description": "Credits charged for this request."
+          },
+          "credits_remaining": {
+            "type": "integer",
+            "description": "Credits your organization has left after this request."
+          }
+        },
+        "required": [
+          "credits_consumed",
+          "credits_remaining"
+        ],
+        "description": "Credits this request used and your remaining balance."
+      },
+      "OrgUsageResponse": {
+        "type": "object",
+        "properties": {
+          "credits_remaining": {
+            "type": "integer",
+            "description": "Credits available to your organization right now."
+          },
+          "period": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the current credit period started."
+              },
+              "credits_used": {
+                "type": "integer",
+                "description": "Credits charged since `start`."
+              }
+            },
+            "required": [
+              "start",
+              "credits_used"
+            ],
+            "description": "Your current monthly credit period. `null` when you have no monthly credits or billing is paused."
+          },
+          "next_refill": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When your credits next refill."
+              },
+              "credits": {
+                "type": "integer",
+                "description": "Credits in the next refill. Unused prepaid credits carry over separately."
+              }
+            },
+            "required": [
+              "at",
+              "credits"
+            ],
+            "description": "Your next monthly refill. `null` when none is scheduled. While billing is paused, this is when it resumes."
+          },
+          "auto_topup": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "description": "Whether Auto-Topup is on. Pay as you go charges your saved card when your balance falls below 1,000 credits."
+              },
+              "credits_used_this_period": {
+                "type": "integer",
+                "description": "Credits added by Auto-Topup in the current period. Pay as you go uses the UTC calendar month."
+              },
+              "monthly_budget_credits": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Monthly Auto-Topup limit, in credits. Pay as you go stops buying credits at this limit. `null` when none is set."
+              }
+            },
+            "required": [
+              "enabled",
+              "credits_used_this_period",
+              "monthly_budget_credits"
+            ],
+            "description": "Auto-Topup settings and spend."
+          },
+          "plan": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Plan name, such as `Free`, `Developer`, or `Enterprise`. `Custom` for any other subscription."
+              },
+              "concurrent_requests": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Requests your plan can run at the same time. `null` when there is no concurrency limit."
+              },
+              "requests_per_minute": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Request units allowed per minute. `null` when there is no per-minute limit."
+              }
+            },
+            "required": [
+              "name",
+              "concurrent_requests",
+              "requests_per_minute"
+            ],
+            "description": "Your current plan and its request limits. `null` when you have no credit account."
+          },
+          "plans_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Pricing page with the available plans. Sent only with the `X-Context-Plan-Offers: include` header."
+          },
+          "key_metadata": {
+            "$ref": "#/components/schemas/KeyMetadata"
+          },
+          "request_id": {
+            "$ref": "#/components/schemas/RequestId"
+          }
+        },
+        "required": [
+          "credits_remaining",
+          "period",
+          "next_refill",
+          "auto_topup",
+          "plan",
+          "request_id"
+        ]
+      },
+      "PageMetadataAlternate": {
+        "type": "object",
+        "properties": {
+          "href": {
+            "type": "string",
+            "description": "Absolute URL of the alternate version."
+          },
+          "hreflang": {
+            "type": "string",
+            "description": "Language or locale of the alternate version, when present."
+          },
+          "type": {
+            "type": "string",
+            "description": "MIME type of the alternate version, when present."
+          },
+          "title": {
+            "type": "string",
+            "description": "Title of the alternate version, when present."
+          }
+        },
+        "required": [
+          "href"
+        ],
+        "additionalProperties": false
+      },
+      "PageMetadataHeading": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 6,
+            "description": "Heading level, from 1 (`h1`) to 6 (`h6`)."
+          },
+          "text": {
+            "type": "string",
+            "description": "Heading text with whitespace collapsed, truncated to 1000 characters."
+          }
+        },
+        "required": [
+          "level",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "PageMetadataValue": {
+        "oneOf": [
+          {
+            "type": "string",
+            "title": "Single value"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "List of values"
+          }
+        ]
+      },
+      "PartialTimeout": {
+        "type": "object",
+        "properties": {
+          "milliseconds": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 300000,
+            "description": "Time limit in milliseconds."
+          },
+          "behavior": {
+            "type": "string",
+            "enum": [
+              "fail",
+              "return-partial"
+            ],
+            "default": "fail",
+            "description": "`fail` returns 408 at the deadline. `return-partial` returns whatever finished in time."
+          }
+        },
+        "required": [
+          "milliseconds"
+        ],
+        "additionalProperties": false,
+        "description": "How long to wait, and what to return when time runs out."
+      },
+      "PeopleSearchMatch": {
+        "type": "object",
+        "properties": {
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "How well the person matches the query, from 0 to 1."
+          }
+        },
+        "required": [
+          "confidence"
+        ],
+        "description": "How well the person matches the query. Returned only in `ultra` mode."
+      },
+      "PersonEnrichmentCandidateMatch": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "candidate"
+            ],
+            "description": "Always `candidate` for a match."
+          },
+          "score": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Match score from 0 to 100. Higher is stronger; weak candidates are still returned."
+          },
+          "person": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "object",
+                "properties": {
+                  "full": {
+                    "type": "string",
+                    "description": "Full name."
+                  },
+                  "first": {
+                    "type": "string",
+                    "description": "First or given name."
+                  },
+                  "last": {
+                    "type": "string",
+                    "description": "Last or family name."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Name of the person."
+              },
+              "email": {
+                "type": "string",
+                "format": "email",
+                "description": "Email address of the person."
+              },
+              "avatar_url": {
+                "type": "string",
+                "pattern": "^https:\\/\\/media\\.brand\\.dev\\/pfp\\/[0-9a-f-]{36}(?:\\.png)?$",
+                "description": "URL of the hosted profile picture. Omitted with zero data retention."
+              },
+              "bio": {
+                "type": "string",
+                "description": "Short bio from the person's profile."
+              },
+              "location": {
+                "type": "object",
+                "properties": {
+                  "display": {
+                    "type": "string",
+                    "description": "Location as a single display string."
+                  },
+                  "city": {
+                    "type": "string",
+                    "description": "City."
+                  },
+                  "region": {
+                    "type": "string",
+                    "description": "State, province, or region."
+                  },
+                  "country": {
+                    "type": "string",
+                    "description": "Country name."
+                  },
+                  "country_code": {
+                    "type": "string",
+                    "description": "ISO 3166-1 alpha-2 country code."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Where the person is based."
+              },
+              "social_urls": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "description": "Public profile URLs for the person."
+              },
+              "website_urls": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "description": "Other websites associated with the person."
+              },
+              "current_role": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "description": "Job title."
+                  },
+                  "organization": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "description": "Name of the organization."
+                      },
+                      "domain": {
+                        "type": "string",
+                        "description": "Website domain of the organization. Omitted when unknown."
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Employer for this role."
+                  },
+                  "location": {
+                    "type": "string",
+                    "description": "Where the role is based."
+                  },
+                  "description": {
+                    "type": "string",
+                    "description": "Description of the role."
+                  },
+                  "start_date": {
+                    "type": "object",
+                    "properties": {
+                      "year": {
+                        "type": "integer",
+                        "description": "Four-digit year."
+                      },
+                      "month": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 12,
+                        "description": "Month. Omitted when unknown."
+                      },
+                      "day": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 31,
+                        "description": "Day of the month. Omitted when unknown."
+                      }
+                    },
+                    "required": [
+                      "year"
+                    ],
+                    "additionalProperties": false,
+                    "description": "When the role started."
+                  },
+                  "end_date": {
+                    "type": "object",
+                    "properties": {
+                      "year": {
+                        "type": "integer",
+                        "description": "Four-digit year."
+                      },
+                      "month": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 12,
+                        "description": "Month. Omitted when unknown."
+                      },
+                      "day": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 31,
+                        "description": "Day of the month. Omitted when unknown."
+                      }
+                    },
+                    "required": [
+                      "year"
+                    ],
+                    "additionalProperties": false,
+                    "description": "When the role ended."
+                  },
+                  "is_current": {
+                    "type": "boolean",
+                    "description": "Whether the person still holds this role."
+                  }
+                },
+                "required": [
+                  "title",
+                  "organization"
+                ],
+                "additionalProperties": false,
+                "description": "The person's current job. See `current_role_status` when it is missing."
+              },
+              "current_role_status": {
+                "type": "string",
+                "enum": [
+                  "present",
+                  "none",
+                  "unknown"
+                ],
+                "description": "Whether the person's current role is known. `present` means `current_role` is filled in, `none` means every role has ended, and `unknown` means it couldn't be confirmed either way."
+              },
+              "experience": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "type": "string",
+                      "description": "Job title."
+                    },
+                    "organization": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "description": "Name of the organization."
+                        },
+                        "domain": {
+                          "type": "string",
+                          "description": "Website domain of the organization. Omitted when unknown."
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "additionalProperties": false,
+                      "description": "Employer for this role."
+                    },
+                    "location": {
+                      "type": "string",
+                      "description": "Where the role is based."
+                    },
+                    "description": {
+                      "type": "string",
+                      "description": "Description of the role."
+                    },
+                    "start_date": {
+                      "type": "object",
+                      "properties": {
+                        "year": {
+                          "type": "integer",
+                          "description": "Four-digit year."
+                        },
+                        "month": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 12,
+                          "description": "Month. Omitted when unknown."
+                        },
+                        "day": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 31,
+                          "description": "Day of the month. Omitted when unknown."
+                        }
+                      },
+                      "required": [
+                        "year"
+                      ],
+                      "additionalProperties": false,
+                      "description": "When the role started."
+                    },
+                    "end_date": {
+                      "type": "object",
+                      "properties": {
+                        "year": {
+                          "type": "integer",
+                          "description": "Four-digit year."
+                        },
+                        "month": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 12,
+                          "description": "Month. Omitted when unknown."
+                        },
+                        "day": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 31,
+                          "description": "Day of the month. Omitted when unknown."
+                        }
+                      },
+                      "required": [
+                        "year"
+                      ],
+                      "additionalProperties": false,
+                      "description": "When the role ended."
+                    },
+                    "is_current": {
+                      "type": "boolean",
+                      "description": "Whether the person still holds this role."
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "organization"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "Work history. Each entry has the same fields as `current_role`."
+              },
+              "education": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "institution": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "description": "Name of the organization."
+                        },
+                        "domain": {
+                          "type": "string",
+                          "description": "Website domain of the organization. Omitted when unknown."
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "additionalProperties": false,
+                      "description": "School or university."
+                    },
+                    "degree": {
+                      "type": "string",
+                      "description": "Degree or qualification."
+                    },
+                    "field_of_study": {
+                      "type": "string",
+                      "description": "Subject or major studied."
+                    },
+                    "description": {
+                      "type": "string",
+                      "description": "Description of the studies."
+                    },
+                    "start_date": {
+                      "type": "object",
+                      "properties": {
+                        "year": {
+                          "type": "integer",
+                          "description": "Four-digit year."
+                        },
+                        "month": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 12,
+                          "description": "Month. Omitted when unknown."
+                        },
+                        "day": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 31,
+                          "description": "Day of the month. Omitted when unknown."
+                        }
+                      },
+                      "required": [
+                        "year"
+                      ],
+                      "additionalProperties": false,
+                      "description": "When the studies started."
+                    },
+                    "end_date": {
+                      "type": "object",
+                      "properties": {
+                        "year": {
+                          "type": "integer",
+                          "description": "Four-digit year."
+                        },
+                        "month": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 12,
+                          "description": "Month. Omitted when unknown."
+                        },
+                        "day": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 31,
+                          "description": "Day of the month. Omitted when unknown."
+                        }
+                      },
+                      "required": [
+                        "year"
+                      ],
+                      "additionalProperties": false,
+                      "description": "When the studies ended."
+                    }
+                  },
+                  "required": [
+                    "institution"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "Education history."
+              },
+              "skills": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Professional skills."
+              },
+              "last_updated": {
+                "type": "string",
+                "description": "When the profile last changed at its sources. Omitted when unknown."
+              },
+              "checked_at": {
+                "type": "string",
+                "description": "When Context.dev last refreshed the profile."
+              }
+            },
+            "required": [
+              "social_urls",
+              "website_urls",
+              "current_role_status",
+              "experience",
+              "education",
+              "skills"
+            ],
+            "additionalProperties": false,
+            "description": "Profile of the matched person."
+          }
+        },
+        "required": [
+          "status",
+          "score",
+          "person"
+        ],
+        "additionalProperties": false,
+        "title": "Candidate match",
+        "description": "The best-matching person, with an identity-match score."
+      },
+      "PersonEnrichmentMatch": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PersonEnrichmentCandidateMatch"
+          },
+          {
+            "$ref": "#/components/schemas/PersonEnrichmentNotFoundMatch"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "status",
+          "mapping": {
+            "candidate": "#/components/schemas/PersonEnrichmentCandidateMatch",
+            "not_found": "#/components/schemas/PersonEnrichmentNotFoundMatch"
+          }
+        }
+      },
+      "PersonEnrichmentNotFoundMatch": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_found"
+            ],
+            "description": "Always `not_found` when no candidate exists."
+          },
+          "score": {
+            "type": "null",
+            "description": "Always `null`."
+          },
+          "person": {
+            "type": "null",
+            "description": "Always `null`."
+          }
+        },
+        "required": [
+          "status",
+          "score",
+          "person"
+        ],
+        "additionalProperties": false,
+        "title": "No match",
+        "description": "No usable candidate was found."
+      },
+      "PersonEnrichmentRequest": {
+        "type": "object",
+        "properties": {
+          "social_urls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri"
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "Public profile URLs for the person. One is enough to identify them."
+          },
+          "name": {
+            "type": "object",
+            "properties": {
+              "first": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "First or given name."
+              },
+              "last": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "Last or family name."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Name of the person. Without an email or profile URL, send `first`, `last`, and `company`, `education`, or `location`."
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 320,
+            "format": "email",
+            "description": "Work email address of the person. Free and disposable email providers return 422."
+          },
+          "company": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "Name of a company associated with the person."
+              },
+              "domain": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 253,
+                "description": "Website domain of a company associated with the person."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Company associated with the person. Send a `name`, a `domain`, or both."
+          },
+          "education": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "institution": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "description": "Name of the school or university."
+                    },
+                    "domain": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 253,
+                      "description": "Website domain of the school or university."
+                    }
+                  },
+                  "additionalProperties": false,
+                  "description": "School or university, identified by name or domain."
+                },
+                "degree": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "Degree or qualification earned."
+                },
+                "field_of_study": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "Subject or major studied."
+                },
+                "graduation_year": {
+                  "type": "integer",
+                  "minimum": 1900,
+                  "maximum": 2200,
+                  "description": "Four-digit graduation year."
+                }
+              },
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 10,
+            "description": "Education history to help distinguish people with similar names."
+          },
+          "location": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "City associated with the person."
+              },
+              "region": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "State, province, or region associated with the person."
+              },
+              "country": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "Country associated with the person."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Location associated with the person. Send at least one of `city`, `region`, or `country`."
+          },
+          "timeoutOpts": {
+            "$ref": "#/components/schemas/PartialTimeout"
+          },
+          "zdr": {
+            "type": "string",
+            "enum": [
+              "enabled",
+              "disabled"
+            ],
+            "description": "`enabled` turns on zero data retention. Returns 403 `ZDR_NOT_ENABLED` unless your organization has ZDR."
+          },
+          "tags": {
+            "$ref": "#/components/schemas/RequestTags"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Who to look for. Send an email, a profile URL, or a first and last name with `company`, `education`, or `location`. Every clue you send is used."
+      },
+      "PersonEnrichmentResponse": {
+        "type": "object",
+        "properties": {
+          "partial": {
+            "type": "boolean",
+            "description": "`true` when time ran out, so only the fields that finished are included."
+          },
+          "match": {
+            "$ref": "#/components/schemas/PersonEnrichmentMatch"
+          },
+          "key_metadata": {
+            "$ref": "#/components/schemas/KeyMetadata"
+          },
+          "request_id": {
+            "$ref": "#/components/schemas/RequestId"
+          }
+        },
+        "required": [
+          "match",
+          "request_id"
+        ],
+        "additionalProperties": false
+      },
+      "ProductVariants": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "sku": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "SKU of this variant. `null` when not stated."
+            },
+            "price": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "Price of this variant, when stated."
+            },
+            "currency": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Currency code of `price`, such as `USD` or `EUR`, when stated."
+            },
+            "availability": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "in_stock",
+                "out_of_stock",
+                "limited_availability",
+                "preorder",
+                "backorder",
+                "made_to_order",
+                "discontinued",
+                null
+              ],
+              "description": "Stock or ordering availability of this variant."
+            },
+            "attributes": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "What sets this variant apart, such as color, size, material, or pattern."
+            },
+            "url": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "URL of this variant, when available. Variants can share a URL."
+            },
+            "images": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Image URLs for this variant."
+            }
+          },
+          "required": [
+            "sku",
+            "attributes",
+            "url",
+            "images"
+          ]
+        },
+        "description": "Product variants, such as colors or sizes. May not include every variant the store offers."
+      },
+      "RequestId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "Unique ID of this request, also in `X-Request-Id`. Include it when contacting support."
+      },
+      "RequestTags": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "maxItems": 20,
+        "description": "Labels for this request. Filter usage and logs by them in the dashboard or with `GET /org/logs`."
+      },
+      "ScrapeAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "perform"
+                ],
+                "description": "Follow a plain-language instruction."
+              },
+              "action": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "description": "One browser instruction, such as clicking a button or entering text."
+              }
+            },
+            "required": [
+              "type",
+              "action"
+            ],
+            "additionalProperties": false,
+            "title": "Perform"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "scroll"
+                ],
+                "description": "Scroll the page or a container."
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "down",
+                  "up",
+                  "left",
+                  "right"
+                ],
+                "default": "down",
+                "description": "Direction to scroll."
+              },
+              "amount": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000,
+                    "title": "Pixels"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "viewport",
+                      "max"
+                    ],
+                    "title": "Preset"
+                  }
+                ],
+                "default": "viewport",
+                "description": "Distance per scroll step: a number of pixels, one `viewport`, or `max` to reach the end."
+              },
+              "selector": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "pattern": "\\S",
+                "description": "CSS selector of the container to scroll. Omit to scroll the page."
+              },
+              "maxScrolls": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 50,
+                "default": 1,
+                "description": "Maximum number of scroll steps for this action."
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false,
+            "title": "Scroll"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "wait"
+                ],
+                "description": "Pause for a fixed time."
+              },
+              "milliseconds": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30000,
+                "description": "How long to pause before the next action, in milliseconds."
+              }
+            },
+            "required": [
+              "type",
+              "milliseconds"
+            ],
+            "additionalProperties": false,
+            "title": "Wait"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "waitFor"
+                ],
+                "description": "Wait for an element matching `selector`."
+              },
+              "selector": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "pattern": "\\S",
+                "description": "CSS selector to wait for before continuing."
+              }
+            },
+            "required": [
+              "type",
+              "selector"
+            ],
+            "additionalProperties": false,
+            "title": "Wait for selector"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type"
+        },
+        "title": "Browser action"
+      },
+      "ScrapeActionOutcomes": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "instruction": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "applied",
+                "failed",
+                "skipped"
+              ],
+              "description": "`applied` when the result was confirmed on the page, `failed` when it wasn't, and `skipped` when the action never ran."
+            },
+            "method": {
+              "type": "string"
+            },
+            "targetDescription": {
+              "type": "string"
+            },
+            "completionEvidence": {
+              "type": "string",
+              "description": "What on the page confirmed the action worked."
+            },
+            "error": {
+              "type": "string"
+            },
+            "durationMs": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "instruction",
+            "status"
+          ]
+        },
+        "description": "One outcome per browser action, in request order."
+      },
+      "ScrapeChanges": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "changed",
+              "unchanged"
+            ],
+            "description": "`new` on your first scrape of this page with these content options, `changed` when it differs from your last scrape, `unchanged` otherwise."
+          },
+          "previousScrapeAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When you last scraped this page. `null` when `status` is `new`."
+          },
+          "contentHash": {
+            "type": "string",
+            "description": "Fingerprint of the page content. The same value means the same content."
+          },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "content": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "changed",
+                  "unchanged",
+                  null
+                ],
+                "description": "Whether the page content changed since your last scrape. `null` when `status` is `new`."
+              },
+              "etag": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "changed",
+                  "unchanged",
+                  null
+                ],
+                "description": "Whether the page's `ETag` header changed since your last scrape. `null` when either scrape had none."
+              }
+            },
+            "required": [
+              "content",
+              "etag"
+            ],
+            "additionalProperties": false,
+            "description": "Each check on its own, whether or not `changesParams.compareBy` used it."
+          },
+          "diff": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Lines added (`+`) and removed (`-`) since your last scrape. Needs `changesParams.diff`. `null` when nothing changed, or above 400 changed lines or 200,000 characters."
+          }
+        },
+        "required": [
+          "status",
+          "previousScrapeAt",
+          "contentHash",
+          "checks",
+          "diff"
+        ],
+        "additionalProperties": false,
+        "description": "How the page compares with your last scrape of it."
+      },
+      "ScrapeChangesParams": {
+        "type": "object",
+        "properties": {
+          "diff": {
+            "type": "boolean",
+            "default": false,
+            "description": "Also return the lines added and removed since your last scrape, as `changes.data.diff`."
+          },
+          "streamId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Name for a separate change history. Scrapes are compared only with others that use the same `streamId`."
+          },
+          "compareBy": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "content",
+                "etag"
+              ]
+            },
+            "minItems": 1,
+            "default": [
+              "content"
+            ],
+            "uniqueItems": true,
+            "description": "What counts as a change: `content` compares the page content, `etag` compares its `ETag` header. Any one can trigger it. `etag` falls back to `content` when the page has none."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Options for the `changes` output. Use with `formats.changes: true`."
+      },
+      "ScrapeCustomProxy": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "Public hostname or IPv4 address of the proxy, without protocol or port."
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "Port the proxy listens on, from 1 to 65535."
+          },
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Username for proxy authentication, if it needs one."
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Password for proxy authentication, if it needs one."
+          }
+        },
+        "required": [
+          "host",
+          "port"
+        ],
+        "additionalProperties": false,
+        "description": "Your own HTTP proxy. The page is fetched only through it, uncached. Can't be combined with `country`, `profile`, `productParams.dedupeImages`, or prebuilt parsers other than `emails`, `phone-numbers`, and `links`."
+      },
+      "ScrapeFormats": {
+        "type": "object",
+        "properties": {
+          "html": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return the rendered HTML."
+          },
+          "markdown": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return clean Markdown of the page, or a video's transcript."
+          },
+          "screenshot": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return a screenshot of the page."
+          },
+          "images": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return the images found on the page."
+          },
+          "bytes": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return the original file or response body, untouched."
+          },
+          "parse": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return fields extracted with your CSS rules or a prebuilt parser, as `parsed`."
+          },
+          "product": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return product details such as name, price, and availability."
+          },
+          "highlights": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return Markdown excerpts relevant to `highlightsParams.query`."
+          },
+          "json": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return structured data that matches your own schema (`jsonParams.schema`)."
+          },
+          "network": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return the API responses a page loads, such as the JSON behind prices, from URLs matching `networkParams.urls`. Raise `sharedParams.waitFor` for late data. Adds 1 credit and skips the cache."
+          },
+          "changes": {
+            "type": "boolean",
+            "default": false,
+            "description": "Report whether the page changed since your last scrape. Always reads the live page, so `maxAgeMs` is ignored. Not available with ZDR."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Outputs to return. Turn on as many as you need in one request.",
+        "not": {
+          "allOf": [
+            {
+              "not": {
+                "required": [
+                  "html"
+                ],
+                "properties": {
+                  "html": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "markdown"
+                ],
+                "properties": {
+                  "markdown": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "screenshot"
+                ],
+                "properties": {
+                  "screenshot": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "images"
+                ],
+                "properties": {
+                  "images": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "bytes"
+                ],
+                "properties": {
+                  "bytes": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "parse"
+                ],
+                "properties": {
+                  "parse": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "product"
+                ],
+                "properties": {
+                  "product": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "highlights"
+                ],
+                "properties": {
+                  "highlights": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "json"
+                ],
+                "properties": {
+                  "json": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "network"
+                ],
+                "properties": {
+                  "network": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "changes"
+                ],
+                "properties": {
+                  "changes": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ScrapeHighlightsParams": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "Question or topic to find relevant passages for."
+          },
+          "maxCharacters": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 20000,
+            "default": 4000,
+            "description": "Maximum combined length of the returned passages, in characters."
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false,
+        "description": "Query for the `highlights` output. Required with `formats.highlights: true`."
+      },
+      "ScrapeImage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^(https?://|data:image/)",
+            "description": "Image URL, or a data URI for inline images."
+          },
+          "alt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alt text. `null` when the image has none."
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Image width in pixels. Requires `dimensions` enrichment."
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Image height in pixels. Requires `dimensions` enrichment."
+          },
+          "classification": {
+            "type": "string",
+            "description": "What the image shows, such as a photo, logo, or icon. Requires `classification` enrichment.",
+            "enum": [
+              "photography",
+              "illustration",
+              "logo",
+              "wordmark",
+              "icon",
+              "pattern",
+              "graphic",
+              "other"
+            ]
+          },
+          "fileUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https?://",
+            "description": "Hosted copy of the image, valid for 24 hours after capture. Requires `file` enrichment; not returned with ZDR."
+          }
+        },
+        "required": [
+          "url",
+          "alt"
+        ]
+      },
+      "ScrapeImageParams": {
+        "type": "object",
+        "properties": {
+          "enrich": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "dimensions",
+                "classification",
+                "file"
+              ]
+            },
+            "maxItems": 3,
+            "uniqueItems": true,
+            "description": "Extra details for each image: `dimensions` adds `width` and `height`, `classification` says what it shows, and `file` adds a hosted `fileUrl`."
+          },
+          "dedupe": {
+            "type": "string",
+            "enum": [
+              "none",
+              "visual"
+            ],
+            "default": "none",
+            "description": "`visual` drops duplicate images and keeps the largest copy."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Options for the `images` output. Use with `formats.images: true`."
+      },
+      "ScrapeJsonParams": {
+        "type": "object",
+        "properties": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "JSON Schema for the object you want back, not an example. Must describe a top-level object, up to 50 KB. Make fields nullable when a page may not state them."
+          },
+          "instructions": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "Extra guidance, such as which facts to prefer."
+          }
+        },
+        "required": [
+          "schema"
+        ],
+        "additionalProperties": false,
+        "description": "Schema and instructions for the `json` output. Required with `formats.json: true`."
+      },
+      "ScrapeMarkdownParams": {
+        "type": "object",
+        "properties": {
+          "includeLinks": {
+            "type": "boolean",
+            "default": true,
+            "description": "Keep link URLs in the Markdown (`html-conversion` only)."
+          },
+          "includeImages": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include image references in the Markdown (`html-conversion` only)."
+          },
+          "inlineImages": {
+            "type": "string",
+            "enum": [
+              "placeholder",
+              "preserve"
+            ],
+            "default": "placeholder",
+            "description": "How to write base64 images: `placeholder` shortens them, `preserve` keeps them in full. Needs `includeImages` (`html-conversion` only)."
+          },
+          "sourcePreference": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "html-conversion",
+                "markdown-direct"
+              ]
+            },
+            "minItems": 1,
+            "default": [
+              "html-conversion",
+              "markdown-direct"
+            ],
+            "uniqueItems": true,
+            "description": "Where to get the Markdown, in order of preference. `html-conversion` converts the page; `markdown-direct` uses Markdown the site publishes."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Options for the `markdown` output. Use with `formats.markdown: true`."
+      },
+      "ScrapeMetadata": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Best title found on the page."
+          },
+          "description": {
+            "type": "string",
+            "description": "Best description found on the page."
+          },
+          "language": {
+            "type": "string",
+            "description": "Page language, from the `html` `lang` attribute or language meta tags."
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keywords from the page's `keywords` meta tag."
+          },
+          "canonicalUrl": {
+            "type": "string",
+            "description": "Absolute canonical URL, when present."
+          },
+          "author": {
+            "type": "string",
+            "description": "Author, when present."
+          },
+          "siteName": {
+            "type": "string",
+            "description": "Name of the site or app."
+          },
+          "image": {
+            "type": "string",
+            "description": "Main preview image URL."
+          },
+          "favicon": {
+            "type": "string",
+            "description": "Absolute favicon URL, when present."
+          },
+          "publishedTime": {
+            "type": "string",
+            "description": "When the page was published, when present."
+          },
+          "modifiedTime": {
+            "type": "string",
+            "description": "When the page was last modified, when present."
+          },
+          "robots": {
+            "type": "string",
+            "description": "`robots` meta directive, when present."
+          },
+          "openGraph": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PageMetadataValue"
+            },
+            "description": "Open Graph tags, with the `og:` prefix removed and keys in camelCase."
+          },
+          "twitter": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PageMetadataValue"
+            },
+            "description": "Twitter card tags, with the `twitter:` prefix removed and keys in camelCase."
+          },
+          "alternates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageMetadataAlternate"
+            },
+            "description": "Alternate links from `link rel=\"alternate\"` tags, as absolute URLs."
+          },
+          "headings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageMetadataHeading"
+            },
+            "description": "Headings (`h1` to `h6`) in page order, before any filtering. Up to 500."
+          },
+          "jsonLd": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "description": "JSON-LD structured data blocks parsed from the page."
+          },
+          "additionalMeta": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PageMetadataValue"
+            },
+            "description": "Other meta tags that don't have their own field."
+          }
+        }
+      },
+      "ScrapeNetworkEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "URL of the request."
+          },
+          "status": {
+            "type": "integer",
+            "description": "HTTP status code."
+          },
+          "contentType": {
+            "type": "string",
+            "description": "`Content-Type` of the response. Absent when the response has none."
+          },
+          "body": {
+            "type": "string",
+            "description": "Response body after HTTP decompression, as text or base64 per `encoding`."
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "description": "`utf8` for text, JSON, XML, and HTML bodies; `base64` for others."
+          }
+        },
+        "required": [
+          "url",
+          "status",
+          "body",
+          "encoding"
+        ]
+      },
+      "ScrapeNetworkParams": {
+        "type": "object",
+        "properties": {
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "minItems": 1,
+            "maxItems": 10,
+            "description": "Full-URL patterns where `*` matches any characters."
+          }
+        },
+        "required": [
+          "urls"
+        ],
+        "additionalProperties": false,
+        "description": "URL patterns for the `network` output. Required with `formats.network: true`."
+      },
+      "ScrapeParseParams": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "custom"
+                ],
+                "default": "custom",
+                "const": "custom",
+                "description": "Extract fields with custom CSS rules. The default when `type` is omitted."
+              },
+              "rules": {
+                "$ref": "#/components/schemas/ScrapeParseRules"
+              }
+            },
+            "required": [
+              "rules"
+            ],
+            "additionalProperties": false,
+            "title": "CSS rules"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "prebuilt"
+                ],
+                "const": "prebuilt",
+                "description": "Use a prebuilt parser instead of custom rules."
+              },
+              "parser": {
+                "type": "string",
+                "enum": [
+                  "google-maps",
+                  "google-maps-reviews",
+                  "google-play",
+                  "google-play-reviews",
+                  "app-store",
+                  "app-store-reviews",
+                  "g2-reviews",
+                  "instagram-profile",
+                  "instagram-post",
+                  "instagram-feed",
+                  "tiktok-profile",
+                  "tiktok-video",
+                  "tiktok-feed",
+                  "tiktok-comments",
+                  "tiktok-followers",
+                  "tiktok-following",
+                  "tiktok-user-search",
+                  "reddit-post",
+                  "reddit-search",
+                  "reddit-subreddit",
+                  "reddit-user",
+                  "yelp-search",
+                  "yelp-reviews",
+                  "tripadvisor-reviews",
+                  "amazon-search",
+                  "amazon-product",
+                  "amazon-pricing",
+                  "amazon-bestsellers",
+                  "amazon-seller",
+                  "amazon-reviews",
+                  "emails",
+                  "phone-numbers",
+                  "links"
+                ],
+                "description": "Prebuilt parser to use. See every supported site and its output at https://docs.context.dev/scrape/prebuilt-parsers."
+              },
+              "sort": {
+                "type": "string",
+                "enum": [
+                  "newest",
+                  "oldest",
+                  "relevant",
+                  "highest",
+                  "lowest"
+                ],
+                "description": "Order of reviews for `google-maps-reviews`: `newest` (default), `oldest`, `relevant`, `highest`, or `lowest`. Only this parser accepts it."
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000,
+                "description": "Maximum number of reviews, comments, or posts to return. Defaults to 100. Works with `google-maps-reviews` and the Reddit parsers."
+              },
+              "zip": {
+                "type": "string",
+                "pattern": "^\\d{5}$",
+                "description": "US delivery ZIP code that `amazon-search`, `amazon-product`, `amazon-pricing`, and `amazon-bestsellers` localize prices, availability, delivery, offers, and ads to. Without it, Amazon picks a location from the exit IP. Only these parsers accept it."
+              }
+            },
+            "required": [
+              "type",
+              "parser"
+            ],
+            "additionalProperties": false,
+            "title": "Prebuilt parser"
+          }
+        ],
+        "description": "Your own CSS rules or a prebuilt parser, for the `parsed` output. Required with `formats.parse: true`."
+      },
+      "ScrapeParseRules": {
+        "type": "object",
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "title": "Selector"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "selector": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048,
+                  "description": "CSS selector to match within the current page or parent rule."
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "item",
+                    "list"
+                  ],
+                  "description": "Return the first match with `item` or all matches with `list`."
+                },
+                "output": {
+                  "description": "What to return: `text`, `html`, an attribute such as `@href`, or nested field rules. Defaults to `text`.",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "html"
+                      ],
+                      "title": "Text or HTML"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^@.*$",
+                      "title": "Attribute"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ScrapeParseRules",
+                      "title": "Nested rules"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "selector"
+              ],
+              "additionalProperties": false,
+              "title": "Rule"
+            }
+          ]
+        },
+        "description": "Output field names mapped to a CSS selector, such as `h1` or `a@href`, or a rule object. Up to 100 fields, nested up to 5 levels.",
+        "minProperties": 1
+      },
+      "ScrapePdfOptions": {
+        "type": "object",
+        "properties": {
+          "startPage": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "First page to parse, starting at 1."
+          },
+          "endPage": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Last page to parse. Defaults to the end of the document."
+          },
+          "ocr": {
+            "type": "string",
+            "enum": [
+              "off",
+              "auto"
+            ],
+            "default": "off",
+            "description": "`auto` reads scanned pages with OCR. Adds 1 credit per page read."
+          },
+          "includeNumberedPages": {
+            "type": "boolean",
+            "default": false,
+            "description": "Start each PDF page with a `<!-- page N -->` marker, where `N` is the original page number. Skips the cache."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Page range, OCR, and page markers for PDFs."
+      },
+      "ScrapeProduct": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Product name."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Product description."
+          },
+          "brand": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Brand or vendor."
+          },
+          "sku": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Product identifier such as a SKU or model number."
+          },
+          "price": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Current price."
+          },
+          "regularPrice": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "List price before any discount."
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO 4217 currency code of `price`."
+          },
+          "availability": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "in_stock",
+              "out_of_stock",
+              "limited_availability",
+              "preorder",
+              "backorder",
+              "made_to_order",
+              "discontinued",
+              null
+            ],
+            "description": "Stock or ordering availability."
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Product category."
+          },
+          "imageUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "Main product image URL."
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Product image URLs, main image first."
+          },
+          "dimensions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Product dimensions as shown on the page."
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Key features and specifications."
+          },
+          "targetAudience": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Intended audience."
+          },
+          "variants": {
+            "$ref": "#/components/schemas/ProductVariants"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Product tags."
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "brand",
+          "sku",
+          "price",
+          "regularPrice",
+          "currency",
+          "availability",
+          "category",
+          "imageUrl",
+          "images",
+          "dimensions",
+          "features",
+          "targetAudience",
+          "tags",
+          "variants"
+        ]
+      },
+      "ScrapeProductParams": {
+        "type": "object",
+        "properties": {
+          "dedupeImages": {
+            "type": "boolean",
+            "default": false,
+            "description": "Drop duplicate product images and keep the largest copy."
+          },
+          "useAIFallback": {
+            "type": "boolean",
+            "deprecated": true,
+            "description": "Ignored. The AI fallback runs automatically."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Options for the `product` output. Use with `formats.product: true`."
+      },
+      "ScrapeProductResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "isProductPage": {
+            "type": "boolean",
+            "description": "Whether the page is a product detail page."
+          },
+          "product": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScrapeProduct"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The extracted product. `null` when the page is not a product detail page."
+          }
+        },
+        "required": [
+          "isProductPage",
+          "product"
+        ]
+      },
+      "ScrapeProfile": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "existing"
+                ],
+                "const": "existing",
+                "description": "Reuse a saved browser profile."
+              },
+              "profileId": {
+                "type": "string",
+                "pattern": "^prof_[a-f0-9]{32}$",
+                "description": "ID of the browser profile, from `profile.id` in an earlier scrape response."
+              }
+            },
+            "required": [
+              "type",
+              "profileId"
+            ],
+            "additionalProperties": false,
+            "title": "Existing profile"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "new"
+                ],
+                "const": "new",
+                "description": "Sign in and save a new browser profile."
+              },
+              "identifier": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024,
+                "description": "Username or email address for the website."
+              },
+              "password": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "description": "Password for the website. Used to sign in and never stored.",
+                "writeOnly": true
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "description": "Label for the profile, shown by `GET /org/browser/profiles`."
+              }
+            },
+            "required": [
+              "type",
+              "identifier",
+              "password"
+            ],
+            "additionalProperties": false,
+            "title": "New profile"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type"
+        },
+        "description": "Scrape as a signed-in user. Create a profile with `type: \"new\"` and your credentials, then reuse it with `type: \"existing\"`. Requires a paid plan and an HTTPS URL. Can't be combined with ZDR, custom headers, `formats.bytes`, or prebuilt parsers other than `emails`, `phone-numbers`, and `links`."
+      },
+      "ScrapeRequest": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "format": "uri",
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://",
+            "description": "Public HTTP or HTTPS URL to scrape."
+          },
+          "formats": {
+            "$ref": "#/components/schemas/ScrapeFormats",
+            "default": {
+              "markdown": true
+            },
+            "description": "Outputs to return. Turn on as many as you need in one request. Defaults to Markdown (`{ \"markdown\": true }`)."
+          },
+          "sharedParams": {
+            "$ref": "#/components/schemas/ScrapeSharedParams"
+          },
+          "markdownParams": {
+            "$ref": "#/components/schemas/ScrapeMarkdownParams"
+          },
+          "screenshotParams": {
+            "$ref": "#/components/schemas/ScrapeScreenshotParams"
+          },
+          "imageParams": {
+            "$ref": "#/components/schemas/ScrapeImageParams"
+          },
+          "parseParams": {
+            "$ref": "#/components/schemas/ScrapeParseParams"
+          },
+          "productParams": {
+            "$ref": "#/components/schemas/ScrapeProductParams"
+          },
+          "highlightsParams": {
+            "$ref": "#/components/schemas/ScrapeHighlightsParams"
+          },
+          "jsonParams": {
+            "$ref": "#/components/schemas/ScrapeJsonParams"
+          },
+          "networkParams": {
+            "$ref": "#/components/schemas/ScrapeNetworkParams"
+          },
+          "changesParams": {
+            "$ref": "#/components/schemas/ScrapeChangesParams"
+          },
+          "maxAgeMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31536000000,
+            "default": 259200000,
+            "description": "Maximum age of a cached result, in milliseconds. `0` always fetches fresh. Defaults to 3 days."
+          },
+          "timeoutOpts": {
+            "$ref": "#/components/schemas/ScrapeTimeout"
+          },
+          "zdr": {
+            "type": "string",
+            "enum": [
+              "enabled",
+              "disabled"
+            ],
+            "default": "disabled",
+            "description": "`enabled` turns on zero data retention. Returns 403 `ZDR_NOT_ENABLED` unless your organization has ZDR."
+          },
+          "tags": {
+            "$ref": "#/components/schemas/RequestTags"
+          },
+          "policies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "IDs of access policies to apply. A URL must pass all of them. Access policies must be enabled for your organization."
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "markdownParams"
+              ]
+            },
+            "then": {
+              "required": [
+                "formats"
+              ],
+              "properties": {
+                "formats": {
+                  "required": [
+                    "markdown"
+                  ],
+                  "properties": {
+                    "markdown": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "screenshotParams"
+              ]
+            },
+            "then": {
+              "required": [
+                "formats"
+              ],
+              "properties": {
+                "formats": {
+                  "required": [
+                    "screenshot"
+                  ],
+                  "properties": {
+                    "screenshot": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "imageParams"
+              ]
+            },
+            "then": {
+              "required": [
+                "formats"
+              ],
+              "properties": {
+                "formats": {
+                  "required": [
+                    "images"
+                  ],
+                  "properties": {
+                    "images": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "parseParams"
+              ]
+            },
+            "then": {
+              "required": [
+                "formats"
+              ],
+              "properties": {
+                "formats": {
+                  "required": [
+                    "parse"
+                  ],
+                  "properties": {
+                    "parse": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "formats"
+              ],
+              "properties": {
+                "formats": {
+                  "required": [
+                    "parse"
+                  ],
+                  "properties": {
+                    "parse": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "parseParams"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "productParams"
+              ]
+            },
+            "then": {
+              "required": [
+                "formats"
+              ],
+              "properties": {
+                "formats": {
+                  "required": [
+                    "product"
+                  ],
+                  "properties": {
+                    "product": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "highlightsParams"
+              ]
+            },
+            "then": {
+              "required": [
+                "formats"
+              ],
+              "properties": {
+                "formats": {
+                  "required": [
+                    "highlights"
+                  ],
+                  "properties": {
+                    "highlights": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "formats"
+              ],
+              "properties": {
+                "formats": {
+                  "required": [
+                    "highlights"
+                  ],
+                  "properties": {
+                    "highlights": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "highlightsParams"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "jsonParams"
+              ]
+            },
+            "then": {
+              "required": [
+                "formats"
+              ],
+              "properties": {
+                "formats": {
+                  "required": [
+                    "json"
+                  ],
+                  "properties": {
+                    "json": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "formats"
+              ],
+              "properties": {
+                "formats": {
+                  "required": [
+                    "json"
+                  ],
+                  "properties": {
+                    "json": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "jsonParams"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "networkParams"
+              ]
+            },
+            "then": {
+              "required": [
+                "formats"
+              ],
+              "properties": {
+                "formats": {
+                  "required": [
+                    "network"
+                  ],
+                  "properties": {
+                    "network": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "formats"
+              ],
+              "properties": {
+                "formats": {
+                  "required": [
+                    "network"
+                  ],
+                  "properties": {
+                    "network": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "networkParams"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "changesParams"
+              ]
+            },
+            "then": {
+              "required": [
+                "formats"
+              ],
+              "properties": {
+                "formats": {
+                  "required": [
+                    "changes"
+                  ],
+                  "properties": {
+                    "changes": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ScrapeResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https?://",
+            "description": "Final URL after redirects and browser actions, or the last one reached when the site blocks the request."
+          },
+          "html": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requested": {
+                "type": "boolean",
+                "description": "Whether you requested this output in `formats`."
+              },
+              "success": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "`true` when the output succeeded, `false` when it failed, `null` when it was not requested."
+              },
+              "data": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "error_code": {
+                "type": "string",
+                "description": "Machine-readable error code. Present only when `success` is `false`."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation of the error and how to resolve it."
+              }
+            },
+            "required": [
+              "requested",
+              "success",
+              "data"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "requested": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "success": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            ],
+            "if": {
+              "properties": {
+                "success": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "string"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "Rendered HTML of the page, after content filters."
+          },
+          "markdown": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requested": {
+                "type": "boolean",
+                "description": "Whether you requested this output in `formats`."
+              },
+              "success": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "`true` when the output succeeded, `false` when it failed, `null` when it was not requested."
+              },
+              "data": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "error_code": {
+                "type": "string",
+                "description": "Machine-readable error code. Present only when `success` is `false`."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation of the error and how to resolve it."
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "markdown-direct",
+                  "html-conversion"
+                ],
+                "description": "Where the Markdown came from: `markdown-direct` (published by the site) or `html-conversion` (converted from the page). Omitted for PDFs and other files."
+              }
+            },
+            "required": [
+              "requested",
+              "success",
+              "data"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "requested": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "success": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            ],
+            "if": {
+              "properties": {
+                "success": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "string"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "Page content as Markdown, after content filters."
+          },
+          "screenshot": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requested": {
+                "type": "boolean",
+                "description": "Whether you requested this output in `formats`."
+              },
+              "success": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "`true` when the output succeeded, `false` when it failed, `null` when it was not requested."
+              },
+              "data": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uri",
+                "pattern": "^data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$"
+              },
+              "error_code": {
+                "type": "string",
+                "description": "Machine-readable error code. Present only when `success` is `false`."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation of the error and how to resolve it."
+              }
+            },
+            "required": [
+              "requested",
+              "success",
+              "data"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "requested": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "success": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            ],
+            "if": {
+              "properties": {
+                "success": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "Screenshot as a base64 image data URL."
+          },
+          "images": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requested": {
+                "type": "boolean",
+                "description": "Whether you requested this output in `formats`."
+              },
+              "success": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "`true` when the output succeeded, `false` when it failed, `null` when it was not requested."
+              },
+              "data": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "$ref": "#/components/schemas/ScrapeImage"
+                }
+              },
+              "error_code": {
+                "type": "string",
+                "description": "Machine-readable error code. Present only when `success` is `false`."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation of the error and how to resolve it."
+              }
+            },
+            "required": [
+              "requested",
+              "success",
+              "data"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "requested": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "success": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            ],
+            "if": {
+              "properties": {
+                "success": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScrapeImage"
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "Images found on the page, after content filters. `[]` when there are none."
+          },
+          "bytes": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requested": {
+                "type": "boolean",
+                "description": "Whether you requested this output in `formats`."
+              },
+              "success": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "`true` when the output succeeded, `false` when it failed, `null` when it was not requested."
+              },
+              "data": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "contentType": {
+                    "type": "string",
+                    "description": "`Content-Type` of the response."
+                  },
+                  "base64": {
+                    "type": "string",
+                    "contentEncoding": "base64",
+                    "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+                    "description": "Response body as base64, after HTTP decompression. Up to 50 MiB decoded."
+                  }
+                },
+                "required": [
+                  "contentType",
+                  "base64"
+                ]
+              },
+              "error_code": {
+                "type": "string",
+                "description": "Machine-readable error code. Present only when `success` is `false`."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation of the error and how to resolve it."
+              }
+            },
+            "required": [
+              "requested",
+              "success",
+              "data"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "requested": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "success": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            ],
+            "if": {
+              "properties": {
+                "success": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "contentType": {
+                      "type": "string",
+                      "description": "`Content-Type` of the response."
+                    },
+                    "base64": {
+                      "type": "string",
+                      "contentEncoding": "base64",
+                      "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+                      "description": "Response body as base64, after HTTP decompression. Up to 50 MiB decoded."
+                    }
+                  },
+                  "required": [
+                    "contentType",
+                    "base64"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The original response body, untouched by waits, actions, and filters."
+          },
+          "parsed": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requested": {
+                "type": "boolean",
+                "description": "Whether you requested this output in `formats`."
+              },
+              "success": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "`true` when the output succeeded, `false` when it failed, `null` when it was not requested."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "custom",
+                  "google-maps",
+                  "google-maps-reviews",
+                  "google-play",
+                  "google-play-reviews",
+                  "app-store",
+                  "app-store-reviews",
+                  "g2-reviews",
+                  "instagram-profile",
+                  "instagram-post",
+                  "instagram-feed",
+                  "tiktok-profile",
+                  "tiktok-video",
+                  "tiktok-feed",
+                  "tiktok-comments",
+                  "tiktok-followers",
+                  "tiktok-following",
+                  "tiktok-user-search",
+                  "reddit-post",
+                  "reddit-search",
+                  "reddit-subreddit",
+                  "reddit-user",
+                  "yelp-search",
+                  "yelp-reviews",
+                  "tripadvisor-reviews",
+                  "amazon-search",
+                  "amazon-product",
+                  "amazon-pricing",
+                  "amazon-bestsellers",
+                  "amazon-seller",
+                  "amazon-reviews",
+                  "emails",
+                  "phone-numbers",
+                  "links"
+                ],
+                "description": "Prebuilt parser that ran, or `custom` for custom rules or when `parse` was not requested."
+              },
+              "data": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": true
+              },
+              "error_code": {
+                "type": "string",
+                "description": "Machine-readable error code. Present only when `success` is `false`."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation of the error and how to resolve it."
+              }
+            },
+            "required": [
+              "requested",
+              "success",
+              "data",
+              "type"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "requested": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "success": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            ],
+            "if": {
+              "properties": {
+                "success": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "Fields from your CSS rules, or structured data from a prebuilt parser. Rules with no match return `null`, or `[]` for lists. See each parser's output at https://docs.context.dev/scrape/prebuilt-parsers."
+          },
+          "product": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requested": {
+                "type": "boolean",
+                "description": "Whether you requested this output in `formats`."
+              },
+              "success": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "`true` when the output succeeded, `false` when it failed, `null` when it was not requested."
+              },
+              "data": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ScrapeProductResult"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "error_code": {
+                "type": "string",
+                "description": "Machine-readable error code. Present only when `success` is `false`."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation of the error and how to resolve it."
+              }
+            },
+            "required": [
+              "requested",
+              "success",
+              "data"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "requested": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "success": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            ],
+            "if": {
+              "properties": {
+                "success": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "$ref": "#/components/schemas/ScrapeProductResult"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "Product details found on the page."
+          },
+          "highlights": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requested": {
+                "type": "boolean",
+                "description": "Whether you requested this output in `formats`."
+              },
+              "success": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "`true` when the output succeeded, `false` when it failed, `null` when it was not requested."
+              },
+              "data": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "error_code": {
+                "type": "string",
+                "description": "Machine-readable error code. Present only when `success` is `false`."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation of the error and how to resolve it."
+              }
+            },
+            "required": [
+              "requested",
+              "success",
+              "data"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "requested": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "success": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            ],
+            "if": {
+              "properties": {
+                "success": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "Excerpts that best match your query, in page order. `[Heading]` adds context; `…` marks skipped text."
+          },
+          "json": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requested": {
+                "type": "boolean",
+                "description": "Whether you requested this output in `formats`."
+              },
+              "success": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "`true` when the output succeeded, `false` when it failed, `null` when it was not requested."
+              },
+              "data": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": true
+              },
+              "isTruncated": {
+                "type": "boolean",
+                "const": true,
+                "description": "`true` when the page was too long to read in full, so some values may be missing."
+              },
+              "error_code": {
+                "type": "string",
+                "description": "Machine-readable error code. Present only when `success` is `false`."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation of the error and how to resolve it."
+              }
+            },
+            "required": [
+              "requested",
+              "success",
+              "data"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "requested": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "success": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            ],
+            "if": {
+              "properties": {
+                "success": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "Object matching `jsonParams.schema`."
+          },
+          "network": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requested": {
+                "type": "boolean",
+                "description": "Whether you requested this output in `formats`."
+              },
+              "success": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "`true` when the output succeeded, `false` when it failed, `null` when it was not requested."
+              },
+              "data": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "$ref": "#/components/schemas/ScrapeNetworkEntry"
+                }
+              },
+              "error_code": {
+                "type": "string",
+                "description": "Machine-readable error code. Present only when `success` is `false`."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation of the error and how to resolve it."
+              }
+            },
+            "required": [
+              "requested",
+              "success",
+              "data"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "requested": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "success": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            ],
+            "if": {
+              "properties": {
+                "success": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScrapeNetworkEntry"
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "Responses the page loaded from URLs matching `networkParams.urls`, in arrival order. Up to 20, 2 MiB each."
+          },
+          "changes": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requested": {
+                "type": "boolean",
+                "description": "Whether you requested this output in `formats`."
+              },
+              "success": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "`true` when the output succeeded, `false` when it failed, `null` when it was not requested."
+              },
+              "data": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ScrapeChanges"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "error_code": {
+                "type": "string",
+                "description": "Machine-readable error code. Present only when `success` is `false`."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation of the error and how to resolve it."
+              }
+            },
+            "required": [
+              "requested",
+              "success",
+              "data"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "requested": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "success": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            ],
+            "if": {
+              "properties": {
+                "success": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "$ref": "#/components/schemas/ScrapeChanges"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "Whether the page's content changed since your last scrape with the same content options. If the page appears incomplete, `changes` can fail with `INCOMPLETE_CONTENT` even when Markdown succeeds. The previous baseline is preserved. Retry the scrape."
+          },
+          "profile": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^prof_[a-f0-9]{32}$",
+                "description": "ID of the browser profile. Save it, then pass it as `sharedParams.profile.profileId` to scrape as this user again."
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "description": "Browser profile used for this scrape. `null` when no profile was requested."
+          },
+          "actionsApplied": {
+            "$ref": "#/components/schemas/ScrapeActionOutcomes",
+            "description": "One outcome per browser action, in order. If any action isn't `applied`, every output fails with `ACTION_FAILED` and the request is free."
+          },
+          "isPartial": {
+            "type": "boolean",
+            "const": true,
+            "description": "`true` when some outputs succeeded and others failed or are incomplete. Absent otherwise."
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ScrapeMetadata",
+            "description": "Page metadata. Fields are omitted when not found."
+          },
+          "cache_metadata": {
+            "$ref": "#/components/schemas/CacheMetadata"
+          },
+          "key_metadata": {
+            "$ref": "#/components/schemas/KeyMetadata"
+          },
+          "request_id": {
+            "$ref": "#/components/schemas/RequestId"
+          }
+        },
+        "required": [
+          "url",
+          "html",
+          "markdown",
+          "screenshot",
+          "images",
+          "bytes",
+          "parsed",
+          "highlights",
+          "json",
+          "product",
+          "network",
+          "changes",
+          "profile",
+          "metadata",
+          "cache_metadata",
+          "request_id"
+        ],
+        "not": {
+          "properties": {
+            "html": {
+              "properties": {
+                "requested": {
+                  "const": false
+                }
+              }
+            },
+            "markdown": {
+              "properties": {
+                "requested": {
+                  "const": false
+                }
+              }
+            },
+            "screenshot": {
+              "properties": {
+                "requested": {
+                  "const": false
+                }
+              }
+            },
+            "images": {
+              "properties": {
+                "requested": {
+                  "const": false
+                }
+              }
+            },
+            "bytes": {
+              "properties": {
+                "requested": {
+                  "const": false
+                }
+              }
+            },
+            "parsed": {
+              "properties": {
+                "requested": {
+                  "const": false
+                }
+              }
+            },
+            "product": {
+              "properties": {
+                "requested": {
+                  "const": false
+                }
+              }
+            },
+            "highlights": {
+              "properties": {
+                "requested": {
+                  "const": false
+                }
+              }
+            },
+            "json": {
+              "properties": {
+                "requested": {
+                  "const": false
+                }
+              }
+            },
+            "network": {
+              "properties": {
+                "requested": {
+                  "const": false
+                }
+              }
+            },
+            "changes": {
+              "properties": {
+                "requested": {
+                  "const": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "ScrapeScreenshotParams": {
+        "type": "object",
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "viewport",
+                  "fullPage"
+                ],
+                "title": "Viewport or full page"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "selector": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048,
+                    "pattern": "\\S",
+                    "description": "CSS selector matching exactly one visible element."
+                  }
+                },
+                "required": [
+                  "selector"
+                ],
+                "additionalProperties": false,
+                "title": "Element"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "description": "Left edge of the capture, in pixels from the document origin."
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "description": "Top edge of the capture, in pixels from the document origin."
+                  },
+                  "width": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 7680,
+                    "description": "Width of the capture in pixels."
+                  },
+                  "height": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000,
+                    "description": "Height of the capture in pixels."
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "additionalProperties": false,
+                "description": "Rectangle to capture, in pixels from the document origin.",
+                "title": "Rectangle"
+              }
+            ],
+            "default": "viewport",
+            "description": "What to capture: `viewport`, `fullPage`, one element, or a rectangle. Up to 40 megapixels."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "png",
+              "jpeg",
+              "webp"
+            ],
+            "default": "png",
+            "description": "Image format for the screenshot."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Options for the `screenshot` output. Use with `formats.screenshot: true`."
+      },
+      "ScrapeSharedParams": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "$ref": "#/components/schemas/ScrapeProfile",
+            "description": "Scrape as a signed-in user with a new or saved browser profile. Requires a paid plan and an HTTPS URL. Can't be combined with ZDR, custom headers, `formats.bytes`, or prebuilt parsers other than `emails`, `phone-numbers`, and `links`."
+          },
+          "country": {
+            "type": "string",
+            "description": "Country to scrape from, as an ISO 3166-1 alpha-2 code such as `US`.",
+            "pattern": "^[A-Za-z]{2}$"
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 8192,
+              "pattern": "^[^\\r\\n]*$"
+            },
+            "propertyNames": {
+              "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+              "not": {
+                "pattern": "^(?:[Hh][Oo][Ss][Tt]|[Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Ll][Ee][Nn][Gg][Tt][Hh]|[Cc][Oo][Nn][Nn][Ee][Cc][Tt][Ii][Oo][Nn]|[Kk][Ee][Ee][Pp]-[Aa][Ll][Ii][Vv][Ee]|[Tt][Rr][Aa][Nn][Ss][Ff][Ee][Rr]-[Ee][Nn][Cc][Oo][Dd][Ii][Nn][Gg]|[Uu][Pp][Gg][Rr][Aa][Dd][Ee]|[Pp][Rr][Oo][Xx][Yy]-[Aa][Uu][Tt][Hh][Ee][Nn][Tt][Ii][Cc][Aa][Tt][Ee]|[Pp][Rr][Oo][Xx][Yy]-[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]|[Pp][Rr][Oo][Xx][Yy]-[Cc][Oo][Nn][Nn][Ee][Cc][Tt][Ii][Oo][Nn]|[Tt][Ee]|[Tt][Rr][Aa][Ii][Ll][Ee][Rr]|[Ee][Xx][Pp][Ee][Cc][Tt])$"
+              }
+            },
+            "description": "HTTP headers to send to the site. Skips the cache."
+          },
+          "customProxy": {
+            "$ref": "#/components/schemas/ScrapeCustomProxy"
+          },
+          "viewport": {
+            "type": "object",
+            "properties": {
+              "width": {
+                "type": "integer",
+                "minimum": 240,
+                "maximum": 7680,
+                "default": 1440,
+                "description": "Browser viewport width in pixels."
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 240,
+                "maximum": 4320,
+                "default": 900,
+                "description": "Browser viewport height in pixels."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Browser window size in pixels. Defaults to 1920 × 1080. If you set only one side, `width` defaults to 1440 and `height` to 900."
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "light",
+              "dark"
+            ],
+            "description": "View the page in light or dark mode."
+          },
+          "dismissCookies": {
+            "type": "boolean",
+            "default": true,
+            "description": "Accept cookie banners before actions and capture."
+          },
+          "dismissPopups": {
+            "type": "boolean",
+            "default": false,
+            "description": "Close other popups before actions and capture."
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScrapeAction"
+            },
+            "minItems": 1,
+            "maxItems": 5,
+            "description": "Browser steps to run, in order, before capture. Requires a paid plan. Skips the cache."
+          },
+          "waitFor": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30000,
+                "title": "Milliseconds"
+              },
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "pattern": "\\S",
+                "title": "CSS selector"
+              }
+            ],
+            "description": "Time to wait before capture, in milliseconds, or a CSS selector to wait for. Defaults to 500 ms, or 2000 ms when `includeFrames` is `true` or the URL ends in `.xml`."
+          },
+          "settleAnimations": {
+            "type": "boolean",
+            "description": "Let CSS animations finish before capture. Defaults to `true` for screenshots."
+          },
+          "mainContentOnly": {
+            "type": "boolean",
+            "default": false,
+            "description": "Keep only the main content, without navigation, headers, footers, or sidebars. Does not affect `screenshot`, `bytes`, or `product`."
+          },
+          "includeSelectors": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "\\S"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true,
+            "description": "Keep only elements matching these CSS selectors."
+          },
+          "excludeSelectors": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "\\S"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true,
+            "description": "Remove elements matching these CSS selectors. Overrides `includeSelectors`."
+          },
+          "includeFrames": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "title": "True or false"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "auto"
+                ],
+                "title": "Auto"
+              }
+            ],
+            "default": "auto",
+            "description": "Which iframes to include in HTML and text outputs. `auto` includes the ones that hold page content and skips ads and widgets. `true` includes every iframe; `false` includes none."
+          },
+          "parsers": {
+            "type": "object",
+            "properties": {
+              "pdf": {
+                "$ref": "#/components/schemas/ScrapePdfOptions"
+              }
+            },
+            "additionalProperties": false,
+            "description": "Options for parsing documents such as PDFs."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Browser and content settings for every output."
+      },
+      "ScrapeTimeout": {
+        "type": "object",
+        "properties": {
+          "milliseconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300000,
+            "description": "Time limit in milliseconds."
+          },
+          "behavior": {
+            "type": "string",
+            "enum": [
+              "fail",
+              "return-partial"
+            ],
+            "default": "fail",
+            "description": "`fail` returns 408 at the deadline. `return-partial` returns whatever finished in time. `return-partial` requires at least 5000 ms. On `POST /web/scrape`, a single late output fails with `REQUEST_TIMEOUT` inside a 200 response either way."
+          }
+        },
+        "required": [
+          "milliseconds"
+        ],
+        "additionalProperties": false,
+        "description": "How long to wait, and what to return when time runs out."
+      },
+      "SearchCompaniesIndex": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "companies"
+            ],
+            "description": "100 million company profiles. 2 credits per 10 results, or 10 in `ultra` mode."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "fast",
+              "ultra"
+            ],
+            "default": "fast",
+            "description": "`fast` returns in about 2 seconds. `ultra` checks every company against each part of your query; it can take up to 20 seconds."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "title": "Companies"
+      },
+      "SearchCompanyEntity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable ID of the record. Always present for `self`; missing for mentions that couldn't be matched."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "company"
+            ],
+            "description": "Always `company`."
+          },
+          "domain": {
+            "type": "string",
+            "description": "Website domain of the company."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Company name or, if unavailable, its domain."
+          },
+          "relation": {
+            "type": "string",
+            "enum": [
+              "self",
+              "mention"
+            ],
+            "description": "`self` describes the result itself. `mention` is something the result references."
+          },
+          "socials": {
+            "type": "object",
+            "properties": {
+              "linkedin": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "LinkedIn page URL. `null` when unknown."
+              },
+              "x": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "X (Twitter) profile URL. `null` when unknown."
+              },
+              "instagram": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Instagram profile URL. `null` when unknown."
+              },
+              "facebook": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Facebook page URL. `null` when unknown."
+              },
+              "youtube": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "YouTube channel URL. `null` when unknown."
+              },
+              "github": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "GitHub organization URL. `null` when unknown."
+              },
+              "crunchbase": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Crunchbase profile URL. `null` when unknown."
+              },
+              "wellfound": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Wellfound profile URL. `null` when unknown."
+              }
+            },
+            "description": "Social profiles of the company."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the company does."
+          },
+          "organization_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Company type, such as `public_company` or `privately_held`."
+          },
+          "operating_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Operating status, such as `active`, `acquired`, or `closed`."
+          },
+          "stock_symbols": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Known stock listings and ticker symbols."
+          },
+          "revenue": {
+            "type": "object",
+            "properties": {
+              "min_usd": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Low end of the annual revenue estimate, in US dollars."
+              },
+              "max_usd": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "High end of the annual revenue estimate, in US dollars."
+              }
+            },
+            "description": "Estimated annual revenue range, in US dollars."
+          },
+          "industries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Industries the company operates in."
+          },
+          "founded_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Year the company was founded."
+          },
+          "headquarters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "City."
+              },
+              "region": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "State or region."
+              },
+              "country_code": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "ISO 3166-1 alpha-2 country code, such as `US`."
+              },
+              "street_address": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Street address."
+              },
+              "postal_code": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Postal code."
+              }
+            },
+            "description": "Where the company is headquartered."
+          },
+          "employees": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Exact employee count. `null` when unknown."
+              },
+              "min": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Lower bound of the headcount range."
+              },
+              "max": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Upper bound of the headcount range. `null` for open-ended ranges."
+              }
+            },
+            "description": "Employee headcount, as an exact count, a range, or both."
+          },
+          "funding": {
+            "type": "object",
+            "properties": {
+              "total_usd": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Total disclosed funding in US dollars, including amounts missing from `rounds`."
+              },
+              "round_count": {
+                "type": "integer",
+                "description": "Number of rounds, including those of unknown type."
+              },
+              "latest_round": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "description": "Round type, such as `seed` or `series_b`."
+                  },
+                  "date": {
+                    "type": "string",
+                    "description": "Announcement date, as `YYYY-MM-DD`."
+                  },
+                  "amount_usd": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "description": "Round size in US dollars. `null` when not available."
+                  }
+                },
+                "required": [
+                  "type",
+                  "date"
+                ],
+                "description": "Most recent round of known type. `null` when unknown."
+              },
+              "stage": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Current funding stage, such as `series_b`. `null` when unknown."
+              },
+              "rounds": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "description": "Round type, such as `seed` or `series_b`."
+                    },
+                    "date": {
+                      "type": "string",
+                      "description": "Announcement date, as `YYYY-MM-DD`."
+                    },
+                    "amount_usd": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "description": "Round size in US dollars. `null` when not available."
+                    },
+                    "phase": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "initial",
+                        "extension",
+                        null
+                      ],
+                      "description": "Whether the round is the `initial` financing or an `extension`. `null` when unknown."
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "date"
+                  ]
+                },
+                "description": "Rounds of known type. Only the latest round can include an amount."
+              }
+            },
+            "required": [
+              "round_count",
+              "rounds"
+            ],
+            "description": "Funding history."
+          }
+        },
+        "required": [
+          "type",
+          "relation",
+          "name"
+        ],
+        "description": "A company, with any business details available.",
+        "title": "Company"
+      },
+      "SearchEntity": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SearchCompanyEntity"
+          },
+          {
+            "$ref": "#/components/schemas/SearchPersonEntity"
+          },
+          {
+            "$ref": "#/components/schemas/SearchPaperEntity"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "company": "#/components/schemas/SearchCompanyEntity",
+            "person": "#/components/schemas/SearchPersonEntity",
+            "paper": "#/components/schemas/SearchPaperEntity"
+          }
+        },
+        "if": {
+          "properties": {
+            "relation": {
+              "const": "self"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "id"
+          ]
+        }
+      },
+      "SearchNewsIndex": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "news"
+            ],
+            "description": "News articles from publishers worldwide. 1 credit per 10 results."
+          },
+          "includeDomains": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253
+            },
+            "minItems": 1,
+            "maxItems": 3,
+            "description": "Only return articles from these publisher domains (up to 3), such as `reuters.com`."
+          },
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "ae",
+                "ar",
+                "au",
+                "bg",
+                "br",
+                "ca",
+                "cg",
+                "ch",
+                "cl",
+                "cn",
+                "cz",
+                "de",
+                "fi",
+                "fr",
+                "gb",
+                "hk",
+                "ie",
+                "il",
+                "in",
+                "it",
+                "jp",
+                "kr",
+                "mx",
+                "ng",
+                "nl",
+                "pk",
+                "qa",
+                "sa",
+                "se",
+                "sg",
+                "tr",
+                "ua",
+                "us",
+                "za"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 3,
+            "description": "Only return articles from publishers in these countries (up to 3), as ISO 3166-1 alpha-2 codes such as `us`."
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "am",
+                "ar",
+                "az",
+                "be",
+                "bg",
+                "bn",
+                "ca",
+                "ceb",
+                "cs",
+                "cy",
+                "da",
+                "de",
+                "el",
+                "en",
+                "es",
+                "et",
+                "eu",
+                "fa",
+                "fi",
+                "fr",
+                "gu",
+                "ha",
+                "haw",
+                "he",
+                "hi",
+                "hr",
+                "hu",
+                "hy",
+                "id",
+                "is",
+                "it",
+                "ja",
+                "ka",
+                "kk",
+                "kn",
+                "ko",
+                "ku",
+                "ky",
+                "lo",
+                "lt",
+                "lv",
+                "mk",
+                "ml",
+                "mn",
+                "mr",
+                "ms",
+                "ne",
+                "nl",
+                "no",
+                "or",
+                "pa",
+                "pl",
+                "ps",
+                "pt",
+                "ro",
+                "ru",
+                "sk",
+                "sl",
+                "so",
+                "sq",
+                "sr",
+                "sv",
+                "sw",
+                "ta",
+                "te",
+                "th",
+                "tl",
+                "tr",
+                "uk",
+                "ur",
+                "uz",
+                "vi",
+                "yo",
+                "zh"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 3,
+            "description": "Only return articles in these languages (up to 3), as codes such as `en`."
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "editorial",
+                "press_release",
+                "regulatory_filing",
+                "advisory"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 3,
+            "description": "Only return these types of coverage (up to 3), such as `press_release`."
+          },
+          "date": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date",
+                    "title": "Date"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "title": "Date and time"
+                  }
+                ],
+                "description": "Earliest publish date, such as `2026-11-01`. Accepts an ISO 8601 date or date-time."
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date",
+                    "title": "Date"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "title": "Date and time"
+                  }
+                ],
+                "description": "Latest publish date, such as `2026-11-30`. A date alone includes that whole day (UTC)."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Publish date range."
+          },
+          "highlights": {
+            "type": "object",
+            "properties": {
+              "maxCharacters": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 20000,
+                "default": 4000,
+                "description": "Maximum combined length of the passages per result, in characters."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Also return the passages that best match your query. Send `{}` for the defaults. Adds 1 credit per 10 results."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "description": "Filter by one of `includeDomains`, `countries`, `languages`, or `types`, plus an optional `date`.",
+        "allOf": [
+          {
+            "not": {
+              "required": [
+                "includeDomains",
+                "countries"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "includeDomains",
+                "languages"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "includeDomains",
+                "types"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "countries",
+                "languages"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "countries",
+                "types"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "languages",
+                "types"
+              ]
+            }
+          }
+        ],
+        "title": "News"
+      },
+      "SearchPaperEntity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable ID of the record. Always present for `self`; missing for mentions that couldn't be matched."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "paper"
+            ],
+            "description": "Always `paper`."
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "URL of the paper's landing page."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Title of the paper."
+          },
+          "snippet": {
+            "type": "string",
+            "description": "Passage that matches your query, or the opening passage when you send only a paper ID."
+          },
+          "published_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the paper was published. `null` when unknown."
+          },
+          "full_text_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Direct URL of the full text."
+          },
+          "full_text_format": {
+            "type": "string",
+            "enum": [
+              "pdf",
+              "html",
+              "jats"
+            ],
+            "description": "Format of the full text at `full_text_url`. `jats` is JATS XML."
+          },
+          "relation": {
+            "type": "string",
+            "enum": [
+              "self",
+              "mention"
+            ],
+            "description": "`self` describes the result itself. `mention` is something the result references."
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "relation"
+        ],
+        "description": "A research paper, with any details available.",
+        "dependentRequired": {
+          "full_text_url": [
+            "full_text_format"
+          ],
+          "full_text_format": [
+            "full_text_url"
+          ]
+        },
+        "title": "Paper"
+      },
+      "SearchPeopleIndex": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "people"
+            ],
+            "description": "1 billion professional profiles. 10 credits per 10 results, or 50 in `ultra` mode."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "fast",
+              "ultra"
+            ],
+            "default": "fast",
+            "description": "`fast` matches role, location, and background in seconds. `ultra` checks every person against each part of your query and adds a `match` score; it can take up to 30 seconds."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "title": "People"
+      },
+      "SearchPersonEntity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable ID of the record. Always present for `self`; missing for mentions that couldn't be matched."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "person"
+            ],
+            "description": "Always `person`."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Full name."
+          },
+          "relation": {
+            "type": "string",
+            "enum": [
+              "self",
+              "mention"
+            ],
+            "description": "`self` describes the result itself. `mention` is something the result references."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the person does."
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Public profile URLs. Send one to `POST /people/enrich` as `social_urls` for the full profile."
+          },
+          "location": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "City."
+              },
+              "region": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "State or region."
+              },
+              "country_code": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "ISO 3166-1 alpha-2 country code, such as `US`."
+              }
+            },
+            "required": [
+              "country_code",
+              "region",
+              "city"
+            ],
+            "description": "Where the person lives."
+          },
+          "role": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Job title."
+              },
+              "seniority": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Seniority level, such as `executive`."
+              },
+              "functions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Areas of responsibility, such as `sales`."
+              },
+              "started_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "When the role started, as `YYYY-MM-DD`."
+              },
+              "company": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Company name."
+                  },
+                  "domain": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Website domain of the company."
+                  }
+                },
+                "required": [
+                  "name",
+                  "domain"
+                ],
+                "description": "Current employer. `null` when unknown."
+              }
+            },
+            "required": [
+              "title",
+              "seniority",
+              "functions",
+              "started_on",
+              "company"
+            ],
+            "description": "The person's current role."
+          },
+          "years_of_experience": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Years of professional experience. `null` when unknown."
+          },
+          "is_founder": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the person is currently a founder or co-founder. `null` when unknown."
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Professional skills."
+          },
+          "schools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Schools attended."
+          },
+          "match": {
+            "$ref": "#/components/schemas/PeopleSearchMatch"
+          }
+        },
+        "required": [
+          "type",
+          "relation",
+          "name"
+        ],
+        "description": "A person, with any professional details available.",
+        "title": "Person"
+      },
+      "SearchResponse": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchResult"
+            },
+            "description": "Results, best match first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` to fetch the next page. `null` on the last page, and always on `web`."
+          },
+          "key_metadata": {
+            "$ref": "#/components/schemas/KeyMetadata"
+          },
+          "request_id": {
+            "$ref": "#/components/schemas/RequestId"
+          }
+        },
+        "required": [
+          "results",
+          "next_cursor",
+          "request_id"
+        ]
+      },
+      "SearchResult": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Link to the page, article, paper, LinkedIn profile, or company website."
+          },
+          "title": {
+            "type": "string",
+            "description": "Page title, headline, paper title, person's name, or company name."
+          },
+          "description": {
+            "type": "string",
+            "description": "Short summary of the result."
+          },
+          "published_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Publish date, in ISO 8601. `null` when unknown."
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Passages of the result that best match your query. Returned when you send `highlights`."
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchEntity"
+            },
+            "description": "Company, person, and paper details: for the result itself (`self`) or anything it references (`mention`). `null` means unknown. Skip types you don't recognize."
+          }
+        },
+        "required": [
+          "url",
+          "title",
+          "description",
+          "published_at",
+          "entities"
+        ]
+      },
+      "SearchScholarIndex": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "scholar"
+            ],
+            "description": "Full-text research papers from arXiv and Europe PMC. 1 credit per 10 results."
+          },
+          "date": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date",
+                    "title": "Date"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "title": "Date and time"
+                  }
+                ],
+                "description": "Earliest publish date, such as `2026-11-01`. Accepts an ISO 8601 date or date-time."
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date",
+                    "title": "Date"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "title": "Date and time"
+                  }
+                ],
+                "description": "Latest publish date, such as `2026-11-30`. A date alone includes that whole day (UTC)."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Publication date range. Undated papers are left out."
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "relevance",
+              "date_desc"
+            ],
+            "default": "relevance",
+            "description": "`relevance` puts the closest matches first. `date_desc` puts the newest first and undated papers last. Both cover the top 250 matches."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "title": "Scholar"
+      },
+      "SearchWebIndex": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "web"
+            ],
+            "description": "The entire internet: pages, articles, papers, and docs. 1 credit per 10 results."
+          },
+          "includeDomains": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 3
+            },
+            "maxItems": 100,
+            "description": "Only return results from these domains, such as `arxiv.org`."
+          },
+          "excludeDomains": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 3
+            },
+            "maxItems": 100,
+            "description": "Leave out results from these domains, such as `pinterest.com`."
+          },
+          "date": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date",
+                    "title": "Date"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "title": "Date and time"
+                  }
+                ],
+                "description": "Earliest publish date, such as `2026-11-01`. Accepts an ISO 8601 date or date-time."
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date",
+                    "title": "Date"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "title": "Date and time"
+                  }
+                ],
+                "description": "Latest publish date, such as `2026-11-30`. A date alone includes that whole day (UTC)."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Publish date range. Pages with no known publish date are left out."
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "am",
+                "ar",
+                "az",
+                "be",
+                "bg",
+                "bn",
+                "ca",
+                "ceb",
+                "cs",
+                "cy",
+                "da",
+                "de",
+                "el",
+                "en",
+                "es",
+                "et",
+                "eu",
+                "fa",
+                "fi",
+                "fr",
+                "gu",
+                "ha",
+                "haw",
+                "he",
+                "hi",
+                "hr",
+                "hu",
+                "hy",
+                "id",
+                "is",
+                "it",
+                "ja",
+                "ka",
+                "kk",
+                "kn",
+                "ko",
+                "ku",
+                "ky",
+                "lo",
+                "lt",
+                "lv",
+                "mk",
+                "ml",
+                "mn",
+                "mr",
+                "ms",
+                "ne",
+                "nl",
+                "no",
+                "or",
+                "pa",
+                "pl",
+                "ps",
+                "pt",
+                "ro",
+                "ru",
+                "sk",
+                "sl",
+                "so",
+                "sq",
+                "sr",
+                "sv",
+                "sw",
+                "ta",
+                "te",
+                "th",
+                "tl",
+                "tr",
+                "uk",
+                "ur",
+                "uz",
+                "vi",
+                "yo",
+                "zh"
+              ]
+            },
+            "minItems": 1,
+            "description": "Only return results in these languages, as codes such as `en` or `de`."
+          },
+          "highlights": {
+            "type": "object",
+            "properties": {
+              "maxCharacters": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 20000,
+                "default": 4000,
+                "description": "Maximum combined length of the passages per result, in characters."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Also return the passages that best match your query. Send `{}` for the defaults. Adds 1 credit per 10 results."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "title": "Web"
+      },
+      "Timeout": {
+        "type": "object",
+        "properties": {
+          "milliseconds": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 300000,
+            "description": "Time limit in milliseconds."
+          },
+          "behavior": {
+            "type": "string",
+            "enum": [
+              "fail"
+            ],
+            "default": "fail",
+            "description": "Only `fail` is supported: the request returns 408 at the deadline."
+          }
+        },
+        "required": [
+          "milliseconds"
+        ],
+        "additionalProperties": false,
+        "description": "Time limit for the request. It fails with 408 when time runs out."
+      },
+      "UsageHistoryBucket": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the bucket, in UTC."
+          },
+          "credits_used": {
+            "type": "integer",
+            "description": "Credits charged in this bucket."
+          },
+          "request_count": {
+            "type": "integer",
+            "description": "Requests made in this bucket."
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "string",
+                  "description": "The endpoint path, API key ID, or status code this group covers."
+                },
+                "credits_used": {
+                  "type": "integer",
+                  "description": "Credits charged for this group in the bucket."
+                },
+                "request_count": {
+                  "type": "integer",
+                  "description": "Requests made for this group in the bucket."
+                }
+              },
+              "required": [
+                "value",
+                "credits_used",
+                "request_count"
+              ]
+            },
+            "description": "Totals per group, highest credits first. Present only when you set `group_by`."
+          }
+        },
+        "required": [
+          "start",
+          "credits_used",
+          "request_count"
+        ]
+      },
+      "UsageHistoryResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageHistoryBucket"
+            },
+            "description": "One bucket per interval, oldest first. Intervals without usage have zero totals."
+          },
+          "total_credits_used": {
+            "type": "integer",
+            "description": "Credits charged across the range."
+          },
+          "total_request_count": {
+            "type": "integer",
+            "description": "Requests made across the range."
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "hour",
+              "day",
+              "month"
+            ],
+            "description": "Bucket size of `data`."
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the range."
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "End of the range."
+          },
+          "key_metadata": {
+            "$ref": "#/components/schemas/KeyMetadata"
+          },
+          "request_id": {
+            "$ref": "#/components/schemas/RequestId"
+          }
+        },
+        "required": [
+          "data",
+          "total_credits_used",
+          "total_request_count",
+          "interval",
+          "from",
+          "to",
+          "request_id"
+        ]
+      }
+    }
+  }
+}

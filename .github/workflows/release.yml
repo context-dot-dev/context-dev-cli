@@ -1,0 +1,124 @@
+name: Publish native CLI
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing signed release tag on main, such as v2.0.0-rc.1
+        required: true
+      npm:
+        description: Publish npm packages with trusted publishing
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: cli-release
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      tag-object: ${{ steps.verify.outputs.tag-object }}
+    env:
+      TAG: ${{ inputs.tag }}
+      CONTEXT_DEV_OAUTH_CLIENT_ID: ${{ vars.CONTEXT_DEV_OAUTH_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tag and source
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          [[ "$TAG" =~ ^v2\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
+          tag_object=$(git rev-parse "refs/tags/$TAG^{tag}")
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" |
+            jq -e --arg tag "$TAG" --arg sha "$GITHUB_SHA" \
+              '.tag == $tag and .verification.verified == true and .object.type == "commit" and .object.sha == $sha'
+          echo "tag-object=$tag_object" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: |
+          ./scripts/test
+          node --test scripts/*.test.mjs
+          node scripts/package.mjs "$TAG"
+          node scripts/smoke-npx.mjs "$TAG"
+          cp packaging/install.sh packaging/install.ps1 "dist/${TAG#v}/release/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli
+          overwrite: true
+          path: |
+            dist/*/release/*
+            dist/*/npm/*.tgz
+          if-no-files-found: error
+  github:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: cli-release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli
+          path: dist
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*/release/*
+            dist/*/npm/*.tgz
+      - name: Release attested binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          VERIFIED_TAG: ${{ needs.build.outputs.tag-object }}
+        run: node scripts/publish.mjs github
+  npm:
+    needs: [build, github]
+    if: inputs.npm
+    runs-on: ubuntu-latest
+    environment: npm-production
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli
+          path: dist
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Publish native packages before the launcher
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          VERIFIED_TAG: ${{ needs.build.outputs.tag-object }}
+        run: node scripts/publish.mjs npm
