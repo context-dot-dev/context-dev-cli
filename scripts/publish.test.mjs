@@ -80,7 +80,8 @@ function fixture(t, version='2.0.0-rc.1') {
     assert.fail('Unexpected command '+tool+' '+action);
   }
   state.lookup = name => registry.get(name) ?? null;
-  state.publish = kind => publish(kind, env, {root, run, lookup:state.lookup, wait:async () => {}});
+  state.delays = [];
+  state.publish = kind => publish(kind, env, {root, run, lookup:state.lookup, wait:async ms => { state.delays.push(ms); }});
   state.all = async () => {
     await state.publish('github');
     await state.publish('npm');
@@ -137,9 +138,36 @@ test('only failed, empty expected uploads in a draft are replaceable', async t =
 test('never publish the launcher if a native package has not propagated', async t => {
   const f = fixture(t);
   f.lookup = () => null;
-  await assert.rejects(f.all(), /not visible/);
+  await assert.rejects(f.all(), /not visible.*cli-darwin-arm64@2\.0\.0-rc\.1/);
+  assert.equal(f.delays.reduce((sum, ms) => sum + ms, 0), 600_000);
   assert.equal(f.registry.size, 1);
   f.lookup = name => f.registry.get(name) ?? null;
   await f.all();
   assert.equal(f.registry.size, 7);
+});
+
+test('a slow npm scan waits for the verified native version before publishing the launcher', async t => {
+  const f = fixture(t);
+  const slow = '@context-dot-dev/cli-win32-x64';
+  f.lookup = name => {
+    if (name === slow && f.registry.has(name)) {
+      assert.ok(!f.registry.has('@context-dot-dev/cli'));
+      if (f.delays.reduce((sum, ms) => sum + ms, 0) < 158_000) return null;
+    }
+    return f.registry.get(name) ?? null;
+  };
+  await f.all();
+  assert.equal(f.registry.size, 7);
+  assert.equal(f.writes, 24);
+});
+
+test('a digest mismatch after a delayed response stops publication immediately', async t => {
+  const f = fixture(t, '2.0.0');
+  f.lookup = name => {
+    if (!f.registry.has(name) || !f.delays.length) return null;
+    return {...f.registry.get(name), dist:{integrity:'sha512-wrong'}};
+  };
+  await assert.rejects(f.all(), /npm integrity mismatch/);
+  assert.equal(f.delays.length, 1);
+  assert.equal(f.registry.size, 1);
 });
