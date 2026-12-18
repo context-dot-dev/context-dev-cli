@@ -237,6 +237,31 @@ func (a *application) confirm(prompt string) bool {
 	line, _ := reader.ReadString('\n')
 	return strings.EqualFold(strings.TrimSpace(line), "y") || strings.EqualFold(strings.TrimSpace(line), "yes")
 }
+
+func setupPlanError(err error, kind string, flags setupFlags, items []entry) error {
+	file, ok := err.(*unsafeFileError)
+	if !ok || file.mode&os.ModeSymlink == 0 || (kind != "setup" && kind != "init" && kind != "defaults") {
+		return err
+	}
+	// A shared rule's registered owner may differ from the requested client.
+	for _, item := range items {
+		if item.Kind != "rule" || item.Path != file.path {
+			continue
+		}
+		f := problem(1, "ERROR", fmt.Sprintf("Refusing to edit %s because it is a symlink. No changes applied.", item.Path))
+		if kind == "init" && !flags.skipInstall {
+			f.Message += " If the CLI isn't installed, run init --install-only with the same launcher first."
+		}
+		f.NextCommand = "context-dev setup skills --client " + item.Client
+		if flags.scope == "project" {
+			f.NextCommand += " --scope project"
+		}
+		f.Message += " To install only the skill, run " + f.NextCommand
+		return f
+	}
+	return err
+}
+
 func (a *application) configure(ctx context.Context, kind string, flags setupFlags) error {
 	if flags.browser && (a.opts.noInput || a.opts.anonymous || a.opts.json || a.opts.lines) {
 		return invalid("--browser needs interactive sign-in")
@@ -298,7 +323,7 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	}
 	changes, e := prepare(state, items, kind == "undo")
 	if e != nil {
-		return e
+		return setupPlanError(e, kind, flags, items)
 	}
 	var plan []string
 	var install *binaryPlan
