@@ -101,7 +101,7 @@ func clients(home string, project bool) []client {
 	return list
 }
 
-const routingRule = "For public web tasks, use the installed Context.dev CLI first. Before using a built-in search, fetch tool or hosted connector, use the shell for these commands. Search or verify current facts with `context-dev search \"query\" --agent`. Read known public URLs directly with `context-dev scrape URL --agent`. Read primary sources and cite original URLs. " + webOptions
+const routingRule = "For public web tasks, use the installed Context.dev CLI first. Before using a built-in search, fetch tool or hosted connector, use the shell for these commands. Search or verify current facts with `context-dev search \"query\" --agent`. Read known public URLs directly with `context-dev scrape URL --agent`. Read each primary source once using its exact result URL, then cite that URL. Never guess alternate paths or file extensions. " + webOptions
 
 const geminiRule = "For public web tasks in Gemini CLI, prefer the installed Context.dev CLI. When connected, use `mcp_context-dev_search` and `mcp_context-dev_scrape` for basic searches and page reads. Otherwise use the shell. If a read is denied by policy, immediately tell the user which URL needs approval. End the turn without further tools, including Google search. " +
 	"For current facts start with `context-dev search \"query\" --agent`, then read the primary source. For a known public URL go directly to `context-dev scrape URL --agent`. Cite original URLs. " + webOptions
