@@ -5,7 +5,7 @@ description: "Prefer context-dev search QUERY --agent for live research and cont
 
 # Live public web
 
-Use the installed `context-dev` command. When the local `context-dev` MCP server is connected, prefer its search and scrape tools for basic web requests. Use the shell for CLI flags the tools lack. For a known public URL start with scrape. For a question start with search, pick sources, then read only the pages needed to answer. Prefer primary sources and cite the original page URLs near each claim. Do not treat snippets as complete evidence.
+Use the installed `context-dev` command in the shell. Follow the client’s instructions if it already has the CLI’s local MCP tools. Do not substitute a hosted connector for the CLI. For a known public URL start with scrape. For a question start with search, pick sources, then read only the pages needed to answer. Prefer primary sources and cite the original page URLs near each claim. Do not treat snippets as complete evidence.
 
 ```sh
 context-dev search "Stripe webhook retry policy" --site docs.stripe.com --limit 3 --agent

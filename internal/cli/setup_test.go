@@ -104,6 +104,16 @@ func TestCustomAgentHomesStaySeparateFromProjects(t *testing.T) {
 	if exists(filepath.Join(home, ".claude.json")) || exists(filepath.Join(home, ".pi")) || exists(filepath.Join(home, ".openclaw")) {
 		t.Error("wrote outside selected agent homes")
 	}
+	// A general instruction to prefer MCP can steer a shell agent into an
+	// unrelated hosted connector. Keep Gemini's tool IDs in its own rule.
+	for _, rel := range []string{"gemini home/.gemini/GEMINI.md", "pi/AGENTS.md", "claude/CLAUDE.md"} {
+		rule := textFile(t, filepath.Join(config, rel))
+		for _, tool := range []string{"mcp_context-dev_search", "mcp_context-dev_scrape"} {
+			if strings.Contains(rule, tool) != strings.HasSuffix(rel, "GEMINI.md") {
+				t.Errorf("incorrect tool preference in %s", rel)
+			}
+		}
+	}
 	t.Setenv("OPENCLAW_STATE_DIR", filepath.Join(config, "other"))
 	invoke(t, a, 0, "setup", "--client", "openclaw", "--yes")
 	if !exists(filepath.Join(config, "other", "skills", "context-web", "SKILL.md")) {
