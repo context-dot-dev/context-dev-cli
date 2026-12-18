@@ -255,7 +255,7 @@ func setupPlanError(err error, kind string, flags setupFlags, items []entry) err
 			retry += " --scope project"
 		}
 		if kind == "init" && !flags.skipInstall {
-			f.Message += " First run the v2 CLI with init --install-only or pass just --install-only to the installer script."
+			f.Message += " Use a terminal and confirm when prompted. If the v2 CLI isn't on PATH, run it with init --install-only or pass just --install-only to the installer script."
 		} else {
 			f.NextCommand = retry
 		}

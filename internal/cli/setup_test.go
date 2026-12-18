@@ -193,7 +193,7 @@ func TestLinkedUserInstructions(t *testing.T) {
 	}
 	_, stderr := invoke(t, a, 1, "init", "--client", "claude-code", "--mcp", "--yes", "--agent")
 	f := obj(decode(t, stderr)["error"])
-	const steps = "No changes applied. First run the v2 CLI with init --install-only or pass just --install-only to the installer script. " + hint
+	const steps = "No changes applied. Use a terminal and confirm when prompted. If the v2 CLI isn't on PATH, run it with init --install-only or pass just --install-only to the installer script. " + hint
 	if _, ok := f["next_command"]; ok || !strings.HasSuffix(stringVal(f["message"]), steps) {
 		t.Fatal(stderr)
 	}
