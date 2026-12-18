@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/context-dot-dev/context-dev-cli/v2/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/tailscale/hujson"
@@ -78,6 +80,228 @@ func TestInstallIdempotentAndUndo(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravitySkill(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
+	t.Setenv("GEMINI_CLI_HOME", t.TempDir())
+	path := filepath.Join(home, ".gemini/config/skills/context-web/SKILL.md")
+	invoke(t, a, 2, "setup", "mcp", "--client", "agy", "--yes")
+	invoke(t, a, 2, "setup", "defaults", "--client", "agy", "--strict", "--confirm-strict")
+	invoke(t, a, 0, "setup", "--client", "agy", "--dry-run")
+	if exists(path) {
+		t.Fatal("preview wrote the skill")
+	}
+	invoke(t, a, 0, "setup", "--client", "agy", "--yes")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || textFile(t, path) != string(skills.Web) {
+		t.Fatal("expected a standalone copy of the embedded skill", err)
+	}
+	out, _ := invoke(t, a, 0, "setup", "status", "--client", "agy")
+	if strings.TrimSpace(out) != "agy  skill  installed  "+path {
+		t.Fatal(out)
+	}
+	// Simulate a skill installed by an older CLI.
+	state, err := readState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, item := range state {
+		writeTestFile(t, item.Path, "previous version")
+		item.Hash = digest([]byte("previous version"))
+		state[key] = item
+	}
+	if err := applyChanges(nil, state); err != nil {
+		t.Fatal(err)
+	}
+	invoke(t, a, 0, "setup", "refresh", "--client", "agy", "--yes")
+	if textFile(t, path) != string(skills.Web) {
+		t.Fatal("refresh did not update the standalone skill")
+	}
+
+	writeTestFile(t, path, "local edits")
+	for _, cmd := range [][]string{{"setup"}, {"setup", "refresh"}, {"setup", "undo"}} {
+		_, msg := invoke(t, a, 1, append(cmd, "--client", "agy", "--yes")...)
+		if !strings.Contains(msg, "skill was edited") || !strings.Contains(msg, "backup location outside the skill directory") ||
+			!strings.Contains(msg, "retry removal") || !strings.Contains(msg, "setup skills --client agy") ||
+			strings.Contains(msg, "another scope") {
+			t.Fatalf("%s: %s", cmd, msg)
+		}
+		if textFile(t, path) != "local edits" {
+			t.Fatalf("%s changed the edited skill", cmd)
+		}
+	}
+	backup := filepath.Join(home, "SKILL.md.bak")
+	if err := os.Rename(path, backup); err != nil {
+		t.Fatal(err)
+	}
+	invoke(t, a, 0, "setup", "skills", "--client", "agy", "--yes")
+	if textFile(t, path) != string(skills.Web) || textFile(t, backup) != "local edits" {
+		t.Fatal("expected setup to reinstall the skill and preserve the backup")
+	}
+
+	invoke(t, a, 0, "setup", "undo", "--client", "agy", "--yes")
+	if exists(path) {
+		t.Fatal("undo left the standalone skill behind")
+	}
+	writeTestFile(t, path, string(skills.Web))
+	_, msg := invoke(t, a, 1, "setup", "--client", "agy", "--yes")
+	if !strings.Contains(msg, "backup location outside the skill directory, then retry setup") || strings.Contains(msg, "another scope") {
+		t.Fatal(msg)
+	}
+	invoke(t, a, 0, "setup", "undo", "--client", "agy", "--yes")
+	if textFile(t, path) != string(skills.Web) {
+		t.Fatal("changed an unmanaged skill")
+	}
+}
+
+func TestAntigravityDiscovery(t *testing.T) {
+	home := isolate(t)
+	t.Setenv("PATH", t.TempDir())
+	a := testApp(t, nil)
+	a.interactive = true
+	gemini := filepath.Join(home, ".gemini")
+	if err := os.MkdirAll(filepath.Join(gemini, "antigravity-cli"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	a.in = strings.NewReader("q\n")
+	_, prompt := invoke(t, a, 0, "init")
+	if !strings.Contains(prompt, "Detected  agy\n") {
+		t.Fatal(prompt)
+	}
+	out, _ := invoke(t, a, 0, "setup", "--all", "--dry-run")
+	if !strings.Contains(out, "Install agy skill") || strings.Contains(out, "Install gemini") {
+		t.Fatal(out)
+	}
+	out, _ = invoke(t, a, 0, "setup", "--client", "gemini", "--dry-run")
+	if !strings.Contains(out, "Install gemini rule") {
+		t.Fatal(out)
+	}
+	writeTestFile(t, filepath.Join(gemini, "settings.json"), "{}")
+	out, _ = invoke(t, a, 0, "setup", "--all", "--dry-run")
+	if !strings.Contains(out, "Install gemini rule") || !strings.Contains(out, "Install agy skill") {
+		t.Fatal(out)
+	}
+	custom := t.TempDir()
+	t.Setenv("GEMINI_CLI_HOME", custom)
+	if err := os.Mkdir(filepath.Join(custom, ".gemini"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = invoke(t, a, 0, "setup", "--all", "--dry-run")
+	if !strings.Contains(out, filepath.Join(custom, ".gemini", "GEMINI.md")) {
+		t.Fatal(out)
+	}
+}
+
+func TestAntigravityBinaryDiscovery(t *testing.T) {
+	home := isolate(t)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	a := testApp(t, nil)
+	for _, name := range []string{"agy", "gemini"} {
+		exe := filepath.Join(bin, name)
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+		if err := os.WriteFile(exe, nil, 0700); err != nil {
+			t.Fatal(err)
+		}
+		invoke(t, a, 0, "setup", "--all", "--yes")
+		if !exists(filepath.Join(home, ".gemini/config/skills/context-web/SKILL.md")) ||
+			exists(filepath.Join(home, ".gemini/GEMINI.md")) != (name == "gemini") {
+			t.Fatalf("unexpected setup after adding %s to PATH", name)
+		}
+		out, _ := invoke(t, a, 0, "setup", "--all", "--dry-run")
+		if strings.Contains(out, "Install") {
+			t.Fatal("setup discovered another client from its own files", out)
+		}
+	}
+}
+
+func TestAntigravityPersonalOnly(t *testing.T) {
+	home := isolate(t)
+	t.Setenv("PATH", t.TempDir())
+	project := t.TempDir()
+	t.Chdir(project)
+	a := testApp(t, nil)
+	for _, clients := range []string{"agy", "codex,agy"} {
+		_, msg := invoke(t, a, 2, "setup", "--scope", "project", "--client", clients, "--yes")
+		if !strings.Contains(msg, "context-dev setup --client agy") {
+			t.Fatal(msg)
+		}
+	}
+	if files, err := os.ReadDir(project); err != nil || len(files) != 0 {
+		t.Fatal("rejected setup changed the project", files, err)
+	}
+
+	for _, dir := range []string{".gemini/antigravity-cli", ".codex"} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, _ := invoke(t, a, 0, "setup", "--scope", "project", "--all", "--yes")
+	if !strings.Contains(out, "Install codex skill") || strings.Contains(out, "Install agy") || strings.Contains(out, "Install gemini") {
+		t.Fatal(out)
+	}
+}
+
+func TestAntigravityRejectsLinkedSkillDirectory(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
+	dir := filepath.Join(home, ".gemini/config/skills")
+	shared := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Insert the link after planning to exercise the pre-write check.
+	items, _, err := targets("setup", setupFlags{scope: "user", clients: []string{"agy"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, err := prepare(manifest{}, items, false)
+	if err != nil || len(changes) != 1 {
+		t.Fatal("expected one planned skill", err)
+	}
+	if err := os.Symlink(shared, dir); err != nil {
+		t.Skip("symlinks unavailable", err)
+	}
+	if err := changes[0].apply(); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Fatal("apply missed the link", err)
+	}
+	_, msg := invoke(t, a, 1, "setup", "--client", "agy", "--yes")
+	if !strings.Contains(msg, dir) {
+		t.Fatal(msg)
+	}
+	if target, err := os.Readlink(dir); err != nil || target != shared {
+		t.Fatal("setup replaced the link", err)
+	}
+	if files, err := os.ReadDir(shared); err != nil || len(files) != 0 {
+		t.Fatal("setup wrote through the link", files, err)
+	}
+}
+
+func TestGeminiDiscoveryAfterAntigravityUndo(t *testing.T) {
+	home := isolate(t)
+	t.Setenv("PATH", t.TempDir())
+	a := testApp(t, nil)
+	gemini := filepath.Join(home, ".gemini")
+	if err := os.Mkdir(gemini, 0700); err != nil {
+		t.Fatal(err)
+	}
+	checkGemini := func() {
+		t.Helper()
+		out, _ := invoke(t, a, 0, "setup", "--all", "--dry-run")
+		if !strings.Contains(out, "Install gemini rule") || strings.Contains(out, "Install agy") {
+			t.Fatal(out)
+		}
+	}
+	checkGemini()
+	invoke(t, a, 0, "setup", "--client", "agy", "--yes")
+	invoke(t, a, 2, "setup", "--all", "--dry-run")
+	invoke(t, a, 0, "setup", "undo", "--client", "agy", "--yes")
+	checkGemini()
+}
+
 func TestCustomAgentHomesStaySeparateFromProjects(t *testing.T) {
 	home := isolate(t)
 	a := testApp(t, nil)

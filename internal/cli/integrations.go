@@ -97,6 +97,8 @@ func clients(home string, project bool) []client {
 				c.rule = path("", "AGENTS.md")
 			}
 		}
+	} else {
+		list = append(list, client{"agy", "agy", path("", ".gemini/antigravity-cli"), skill(path("", ".gemini/config")), "", "", ""})
 	}
 	return list
 }
@@ -187,25 +189,42 @@ func inspectFile(path string) ([]byte, fs.FileMode, bool, error) {
 }
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
-// A checkout can change between setup and undo, including replacing its
-// config directories with links. Repeat the check whenever we inspect a file.
-func (m entry) inspect() ([]byte, fs.FileMode, bool, error) {
-	if m.Scope != "user" && m.Scope != "" {
-		rel, err := filepath.Rel(m.Scope, m.Path)
-		if err != nil || !filepath.IsLocal(rel) || rel == "." {
-			return nil, 0, false, fmt.Errorf("invalid project config path")
+// Check from the root down so even a metadata lookup cannot cross a link.
+func checkParents(root, path, label string) error {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return fmt.Errorf("invalid %s config path", label)
+	}
+	dir := root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		info, err := os.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
 		}
-		for dir := filepath.Dir(m.Path); ; dir = filepath.Dir(dir) {
-			info, err := os.Lstat(dir)
-			if err == nil && info.Mode()&os.ModeSymlink != 0 {
-				return nil, 0, false, fmt.Errorf("refusing symlinked project directory %s", dir)
-			}
-			if dir == m.Scope {
-				break
-			}
-			if filepath.Dir(dir) == dir {
-				return nil, 0, false, fmt.Errorf("invalid project config path")
-			}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing symlinked %s directory %s", label, dir)
+		}
+		dir = filepath.Join(dir, part)
+	}
+	return nil
+}
+
+// Directories can be replaced between setup, apply and undo.
+func (m entry) inspect() ([]byte, fs.FileMode, bool, error) {
+	if m.Scope == "user" && m.Client == "agy" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, 0, false, err
+		}
+		if err := checkParents(home, m.Path, "Antigravity"); err != nil {
+			return nil, 0, false, err
+		}
+	} else if m.Scope != "user" && m.Scope != "" {
+		if err := checkParents(m.Scope, m.Path, "project"); err != nil {
+			return nil, 0, false, err
 		}
 	}
 	return inspectFile(m.Path)
@@ -384,8 +403,12 @@ func prepare(m manifest, targets []entry, undo bool) ([]change, error) {
 func edit(item *entry, b []byte, undo, owned bool) ([]byte, error) {
 	switch item.Kind {
 	case "skill":
-		if owned && item.Hash != digest(b) || !owned && len(b) > 0 {
-			return nil, fmt.Errorf("skill already exists or was edited. Preserve it and choose another scope")
+		const backup = "Move SKILL.md to a backup location outside the skill directory"
+		if !owned && len(b) > 0 {
+			return nil, fmt.Errorf("unmanaged skill already exists. %s, then retry setup", backup)
+		}
+		if owned && item.Hash != digest(b) {
+			return nil, fmt.Errorf("managed skill was edited. %s, then retry removal or run setup skills --client %s in the original scope to reinstall", backup, item.Client)
 		}
 		if undo {
 			return nil, nil

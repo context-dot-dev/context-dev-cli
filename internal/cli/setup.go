@@ -34,7 +34,7 @@ func (a *application) setup(init bool) *cobra.Command {
 	c := command(name, summary, 0, 0, run)
 	c.Annotations = map[string]string{"preview": "yes"}
 	f := c.PersistentFlags()
-	f.StringSliceVar(&flags.clients, "client", nil, "Clients: codex, claude-code, cursor, opencode, gemini, copilot, windsurf, openclaw, hermes, pi")
+	f.StringSliceVar(&flags.clients, "client", nil, "Clients: codex, claude-code, cursor, opencode, agy (user only), gemini, copilot, windsurf, openclaw, hermes, pi")
 	f.BoolVar(&flags.all, "all", false, "Select all detected clients")
 	f.BoolVarP(&flags.yes, "yes", "y", false, "Apply the displayed setup without prompting (except strict mode)")
 	f.StringVar(&flags.scope, "scope", "user", "user or project")
@@ -110,12 +110,42 @@ func setupScope(flags setupFlags) (string, string, error) {
 	if flags.scope != "project" {
 		return "", "", invalid("--scope must be user or project")
 	}
+	if slices.Contains(flags.clients, "agy") {
+		return "", "", invalid("Antigravity CLI supports personal setup only. Run context-dev setup --client agy")
+	}
 	base, err := os.Getwd()
 	if err != nil {
 		return "", "", err
 	}
 	scope, err := filepath.EvalSymlinks(base)
 	return user, scope, err
+}
+
+func detectedClients(home string) []string {
+	var names []string
+	var agy client
+	var geminiDirOnly string
+	for _, c := range clients(home, false) {
+		if c.name == "agy" {
+			agy = c
+		}
+		_, err := exec.LookPath(c.binary)
+		if err != nil && !exists(c.dir) {
+			continue
+		}
+		if c.name == "gemini" && err != nil && !exists(c.mcp) {
+			geminiDirOnly = c.dir
+		}
+		names = append(names, c.name)
+	}
+	// Antigravity also creates ~/.gemini. Its skill file is evidence of
+	// an installation, but the empty directories left after undo are not.
+	if geminiDirOnly == filepath.Dir(agy.dir) {
+		if slices.Contains(names, "agy") || (checkParents(home, agy.skill, "Antigravity") == nil && exists(agy.skill)) {
+			names = slices.DeleteFunc(names, func(name string) bool { return name == "gemini" })
+		}
+	}
+	return names
 }
 
 func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, error) {
@@ -142,7 +172,6 @@ func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, erro
 	if scope != "user" && (kind == "mcp" || flags.withMCP) {
 		return nil, nil, invalid("MCP registrations are user-scoped")
 	}
-	known := clients(user, false)
 	if kind == "refresh" {
 		var selected []entry
 		for _, item := range m {
@@ -189,12 +218,12 @@ func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, erro
 	}
 	var result []entry
 	var notices []string
-	for i, cl := range clients(base, scope != "user") {
-		if len(flags.clients) > 0 {
-			if !slices.Contains(flags.clients, cl.name) {
-				continue
-			}
-		} else if _, e := exec.LookPath(cl.binary); e != nil && !exists(known[i].dir) {
+	selected := flags.clients
+	if len(selected) == 0 {
+		selected = detectedClients(user)
+	}
+	for _, cl := range clients(base, scope != "user") {
+		if !slices.Contains(selected, cl.name) {
 			continue
 		}
 		add := func(kind, path string) {
@@ -433,12 +462,7 @@ func (a *application) chooseAgents(flags *setupFlags) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var detected []string
-	for _, cl := range clients(home, false) {
-		if _, err := exec.LookPath(cl.binary); err == nil || exists(cl.dir) {
-			detected = append(detected, cl.name)
-		}
-	}
+	detected := detectedClients(home)
 	fmt.Fprint(a.stderr, "Context.dev  ·  Search and read the web\n\n")
 	if len(detected) == 0 {
 		fmt.Fprintln(a.stderr, "No agents detected. You can add them later with context-dev setup.")
