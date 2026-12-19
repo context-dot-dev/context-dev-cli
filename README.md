@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/@context-dot-dev/cli"><img alt="npm version" src="https://img.shields.io/npm/v/@context-dot-dev/cli?color=2563EB&amp;logo=npm&amp;logoColor=white"></a>
   <a href="https://github.com/context-dot-dev/context-dev-cli/actions/workflows/ci.yml"><img alt="CLI tests" src="https://img.shields.io/github/actions/workflow/status/context-dot-dev/context-dev-cli/ci.yml?branch=main&amp;label=tests"></a>
-  <a href="LICENSE"><img alt="Apache 2.0 license" src="https://img.shields.io/github/license/context-dot-dev/context-dev-cli?color=2563EB"></a>
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/context-dot-dev/context-dev-cli?color=2563EB"></a>
 </p>
 
 <p align="center">
@@ -17,6 +17,12 @@
   <a href="#scripts-and-output">Scripts</a> ·
   <a href="https://docs.context.dev/install-cli">Docs</a>
 </p>
+
+## Install
+
+```sh
+npx -y @context-dot-dev/cli@latest init
+```
 
 ## Quickstart
 
@@ -39,16 +45,12 @@ Open `webhooks.md` in your editor. To read the page in your terminal, leave off 
 - **npm reports `ENOVERSIONS`?** If your minimum release age excludes every version, keep the npm policy in place. Wait for an eligible release or, if permitted, use a [native installer](#without-nodejs). [Upgrading from v1?](docs/cli-design.md#upgrade-safely) Audit callers first.
 - **Private local search warning?** `--anonymous` alone won't unblock search. Add `--online` to the search above to send just that public query to Context.dev. The warning depends on leftover v1 files. [Migration](docs/cli-design.md#upgrade-safely) enables online search for all v2 calls, including scripts.
 
-## Install
+## Installation details
 
-The CLI runs on macOS, Linux, and Windows (x64 and ARM64). [Upgrading from v1?](docs/cli-design.md#upgrade-safely) For a clean install with Node.js 20+, run the installer once.
-
-```sh
-npx -y @context-dot-dev/cli@latest init
-```
+The CLI runs on macOS, Linux, and Windows (x64 and ARM64). The [install command](#install) requires Node.js 20+. [Upgrading from v1?](docs/cli-design.md#upgrade-safely)
 
 1. **Choose your agents.** If prompted, press Enter for all detected agents, type the names you want, or enter `-` for just the CLI.
-2. **Review the changes.** The `-y` above approves only the npm download. Confirm the setup plan and sign in if you'd like.
+2. **Review the changes.** The `-y` flag approves only the npm download. Confirm the setup plan and sign in if you'd like.
 3. **Check your install.** Run `context-dev version`. You can now use `context-dev` directly without Node.js or npm.
 
 **`init` refuses to replace an unmanaged file?** [Check what owns the file](docs/cli-design.md#upgrade-safely) before retrying. Leave unknown files alone.
@@ -436,4 +438,4 @@ See [maintenance notes](docs/maintenance.md) for packaging and release tests. Te
 
 ## License
 
-The Context.dev CLI is open source under the [Apache License 2.0](LICENSE).
+The Context.dev CLI is open source under the [MIT License](LICENSE).

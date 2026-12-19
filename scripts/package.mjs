@@ -20,7 +20,7 @@ mkdirSync(packs);
 const repo='context-dot-dev/context-dev-cli';
 const base = {
   version, description:'Search, scrape and enrich with Context.dev from your shell or coding agent',
-  license:'Apache-2.0', repository:{type:'git',url:'git+https://github.com/'+repo+'.git'},
+  license:'MIT', repository:{type:'git',url:'git+https://github.com/'+repo+'.git'},
   homepage:'https://www.context.dev/cli',publishConfig:{access:'public'}
 };
 function pack(folder,extra){
@@ -76,7 +76,7 @@ writeFileSync(resolve(bin,'checksums.txt'),checksums.join('\n')+'\n');
 if(!local){
   writeFileSync(resolve(bin,'context-dev.rb'),[
    'class ContextDev < Formula','  desc "Search and read the public web with Context.dev"',
-   '  homepage "https://www.context.dev/cli"','  version "'+version+'"','  license "Apache-2.0"',
+   '  homepage "https://www.context.dev/cli"','  version "'+version+'"','  license "'+base.license+'"',
    ...formula,'','  def install','    bin.install Dir["context-dev-*"].fetch(0) => "context-dev"','  end',
    '','  test do','    assert_match version.to_s, shell_output("#{bin}/context-dev version")','  end','end',''
   ].join('\n'));
