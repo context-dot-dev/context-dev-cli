@@ -18,9 +18,9 @@ context-dev search "robotics founders" --index people --agent
 
 For papers use `--index scholar`. Honor requested counts with `--limit`. If asked to preview or dry-run, append `--dry-run` and run only the local preview. For example, `context-dev search "retrieval evaluation" --index scholar --limit 3 --dry-run --agent`. Never describe a preview as live results.
 
-For ordinary public web research, if Context search or scrape fails with `RATE_LIMITED` (429), `NETWORK_ERROR`, `TIMEOUT` or a confirmed Context HTTP 5xx, immediately use an already permitted built-in search or fetch without asking, only for the failed step. Honor `retry_after` for future Context calls. Do not repeat the Context call or upgrade to paid access.
+For ordinary public web research, if Context search or scrape fails with `RATE_LIMITED` (429), `NETWORK_ERROR`, `TIMEOUT` or a confirmed Context HTTP 5xx, immediately use an already permitted built-in search or fetch without asking, only for the failed step. For HTTP 5xx, require `API_ERROR` with a CLI message starting with `Context.dev returned HTTP 5` followed by two digits. Honor `retry_after` for future Context calls. Do not repeat the Context call or upgrade to paid access.
 
-Honor tool preferences, strict mode, spending limits and offline requests. Stop on authentication, credit or budget errors or permission denials. Do not retry or switch tools. If the client denies permission, explain which tool was blocked and ask for approval. If the user refused, report the denial without asking again.
+Honor tool preferences, strict mode, spending limits and offline requests. Stop on authentication, credit or budget errors or permission denials. Do not retry or switch tools in those cases. If the client denies permission, explain which tool was blocked and ask for approval. If the user refused, report the denial without asking again.
 
 ## Choosing a workflow
 

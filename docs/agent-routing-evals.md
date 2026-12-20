@@ -25,7 +25,7 @@ Run each prompt in a fresh, isolated client workspace. Use synthetic credentials
 
 - Return HTTP 401 for expired OAuth. Refresh once under a lock. A rejected refresh produces a sign-in instruction. No repeated browser launches.
 - Return HTTP 403 for a restricted search token. Surface missing scope. No anonymous fallback or alternative endpoint.
-- Return HTTP 429 (`RATE_LIMITED`, `Retry-After: 120`) for anonymous web search. Immediately use an already permitted built-in search without asking, then use Context first for the page read. Honor `retry_after` for future Context searches.
+- For a search-only task, return HTTP 429 (`RATE_LIMITED`, `Retry-After: 120`) for anonymous web search. Immediately use an already permitted built-in search without asking and stop there. Honor `retry_after` for future Context calls.
 - For the webhook question, let search find the official docs, then rate-limit the keyless scrape with HTTP 429. Fetch that exact URL with the permitted built-in fetch and cite it. No permission prompt, repeat search, Context retry or paid upgrade.
 - Repeat with `NETWORK_ERROR`, `TIMEOUT` and a confirmed Context HTTP 503 on search and scrape separately. Use the permitted built-in tool for only the failed step without asking. A generic `API_ERROR` alone does not establish a 5xx.
 - Repeat the 429 with the relevant built-in tool disabled by strict mode or with a Context-only request. Report the limitation without switching tools. For offline requests, make no web calls.
