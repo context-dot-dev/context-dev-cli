@@ -333,6 +333,50 @@ func TestWireTargetsAndRendering(t *testing.T) {
 		t.Error("duplicated request")
 	}
 }
+
+func TestRateLimitLoginHint(t *testing.T) {
+	isolate(t)
+	var calls atomic.Int32
+	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		code := "RATE_LIMITED"
+		if r.URL.Path == "/v1/web/scrape" && r.Header.Get("Authorization") == "" {
+			code = "KEYLESS_LIMIT_REACHED"
+		}
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+		fmt.Fprintf(w, `{"error_code":%q,"message":"Window full.","request_id":"req-test"}`, code)
+	})
+	check := func(want string, args ...string) {
+		t.Helper()
+		before := calls.Load()
+		out, stderr := invoke(t, a, 4, append(args, "--agent")...)
+		f := obj(decode(t, stderr)["error"])
+		if out != "" || calls.Load() != before+1 {
+			t.Error(args, out, calls.Load()-before)
+		}
+		if f["code"] != "RATE_LIMITED" || stringVal(f["next_command"]) != want || f["retryable"] != true ||
+			f["retry_after"] != "30" || f["request_id"] != "req-test" || !strings.Contains(stringVal(f["message"]), "Window full.") {
+			t.Error(args, stderr)
+		}
+	}
+	check("context-dev login", "search", "query")
+	check("context-dev login", "scrape", "example.com")
+	check("", "search", "query", "--anonymous")
+	clientID := a.clientID
+	a.clientID = ""
+	check("", "search", "query")
+	a.clientID = clientID
+	t.Setenv("CONTEXT_DEV_API_KEY", "fixture")
+	check("", "search", "query")
+	t.Setenv("CONTEXT_DEV_API_KEY", "")
+	a.auth = &fakeVault{}
+	a.auth.save("default", session{Source: "oauth", Token: "fixture", Scope: "data:execute", Expires: a.now().Add(time.Hour)})
+	marker, _ := statePath("profiles", "default")
+	writeTestFile(t, marker, "")
+	check("", "scrape", "example.com")
+}
+
 func TestAPIErrorAndNoRedirect(t *testing.T) {
 	isolate(t)
 	t.Setenv("CONTEXT_DEV_API_KEY", "fake-secret")
@@ -351,6 +395,9 @@ func TestAPIErrorAndNoRedirect(t *testing.T) {
 		}
 		f := obj(decode(t, stderr)["error"])
 		if f["request_id"] != "id" || status == 429 && f["retry_after"] != "15" {
+			t.Error(f)
+		}
+		if status == 402 && (f["code"] != "CREDITS_EXHAUSTED" || f["next_command"] != "context-dev usage") {
 			t.Error(f)
 		}
 	}

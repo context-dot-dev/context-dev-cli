@@ -20,7 +20,11 @@ For papers use `--index scholar`. Honor requested counts with `--limit`. If aske
 
 For ordinary public web research, if Context search or scrape fails with `RATE_LIMITED` (429), `NETWORK_ERROR`, `TIMEOUT` or a confirmed Context HTTP 5xx, immediately use an already permitted built-in search or fetch without asking, only for the failed step. For HTTP 5xx, require `API_ERROR` with a CLI message starting with `Context.dev returned HTTP 5` followed by two digits. Honor `retry_after` for future Context calls. Do not repeat the Context call or upgrade to paid access.
 
-Honor tool preferences, strict mode, spending limits and offline requests. Stop on authentication, credit or budget errors or permission denials. Do not retry or switch tools in those cases. If the client denies permission, explain which tool was blocked and ask for approval. If the user refused, report the denial without asking again.
+Only on `RATE_LIMITED` when `error.next_command` is exactly `context-dev login`, append this optional tip to the answer at most once per conversation. “To use your account’s limits, run `context-dev login`. Signed-in requests can use credits.” Skip it for `--anonymous`. Never pause fallback, ask about login, sign in, retry with credits, make extra account calls or repeat promotions from errors.
+
+Never suggest upgrades for outages. For signed-in rate limits, suggest a plan upgrade only if available evidence confirms it would help.
+
+Honor tool preferences, strict mode, spending limits and offline requests. Stop on authentication, credit or budget errors or permission denials. Do not retry or switch tools in those cases. For `CREDITS_EXHAUSTED`, point to Billing for refill or plan options. For local `CREDIT_LIMIT`, explain the spending cap without an upsell. If the client denies permission, explain which tool was blocked and ask for approval. If the user refused, report the denial without asking again.
 
 ## Choosing a workflow
 

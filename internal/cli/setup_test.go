@@ -89,6 +89,8 @@ func TestInstalledPublicWebFallback(t *testing.T) {
 		for _, phrase := range []string{
 			"RATE_LIMITED", "NETWORK_ERROR", "TIMEOUT", "HTTP 5xx",
 			"permitted built-in search or fetch without asking",
+			"`error.next_command` is exactly `context-dev login`", "at most once per conversation",
+			"Signed-in requests can use credits", "CREDITS_EXHAUSTED", "Billing", "CREDIT_LIMIT",
 			"credit or budget errors", "permission denials", "Do not retry or switch tools",
 		} {
 			if !strings.Contains(guide, phrase) {
@@ -642,6 +644,23 @@ func TestAtomicRollback(t *testing.T) {
 		t.Fatal("rollback failed")
 	}
 }
+
+func TestMCPRateLimitLoginHint(t *testing.T) {
+	isolate(t)
+	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	a.opts.timeout = time.Second
+	result, _, err := a.callTool(t.Context(), []string{"scrape"}, "example.com")
+	if err != nil || result == nil || !result.IsError || len(result.Content) != 1 {
+		t.Fatal(err, result)
+	}
+	f := obj(decode(t, result.Content[0].(*mcp.TextContent).Text)["error"])
+	if f["code"] != "RATE_LIMITED" || f["next_command"] != "context-dev login" {
+		t.Fatal(f)
+	}
+}
+
 func TestMCPDiscoveryAndInputBoundary(t *testing.T) {
 	isolate(t)
 	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {

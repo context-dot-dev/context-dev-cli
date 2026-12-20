@@ -484,6 +484,9 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 			f.Retry = resp.Header.Get("Retry-After")
 			f.Retryable = true
 			f.Message = "Rate limit reached. Wait before retrying."
+			if token == "" && !a.opts.anonymous && a.clientID != "" {
+				f.NextCommand = a.loginHint("")
+			}
 		}
 		if status >= 500 && r.Method == "GET" {
 			f.Retryable = true
