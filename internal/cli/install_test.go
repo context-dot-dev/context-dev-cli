@@ -177,7 +177,7 @@ func TestRateLimitOnlyAffectsLiveChecks(t *testing.T) {
 	}
 
 	_, stderr = invoke(t, a, 4, "doctor", "--live", "--agent")
-	if f := obj(decode(t, stderr)["error"]); f["code"] != "RATE_LIMITED" || f["retry_after"] != "29755" {
+	if f := obj(decode(t, stderr)["error"]); f["code"] != "RATE_LIMITED" || f["retry_after"] != "29755" || f["next_command"] != nil {
 		t.Fatal(stderr)
 	}
 	invoke(t, a, 4, "setup", "defaults", "--client", "codex", "--strict", "--confirm-strict")
