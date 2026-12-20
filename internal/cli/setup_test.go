@@ -81,6 +81,23 @@ func TestInstallIdempotentAndUndo(t *testing.T) {
 	}
 }
 
+func TestInstalledPublicWebFallback(t *testing.T) {
+	home := isolate(t)
+	invoke(t, testApp(t, nil), 0, "setup", "--client", "codex,gemini", "--yes")
+	for _, path := range []string{".codex/AGENTS.md", ".gemini/GEMINI.md", ".agents/skills/context-web/SKILL.md"} {
+		guide := textFile(t, filepath.Join(home, path))
+		for _, phrase := range []string{
+			"RATE_LIMITED", "NETWORK_ERROR", "TIMEOUT", "HTTP 5xx",
+			"permitted built-in search or fetch without asking",
+			"credit or budget errors", "permission denials", "Do not retry or switch tools",
+		} {
+			if !strings.Contains(guide, phrase) {
+				t.Errorf("%s missing %q", path, phrase)
+			}
+		}
+	}
+}
+
 func TestAntigravitySkill(t *testing.T) {
 	home := isolate(t)
 	a := testApp(t, nil)

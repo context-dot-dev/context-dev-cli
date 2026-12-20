@@ -18,6 +18,10 @@ context-dev search "robotics founders" --index people --agent
 
 For papers use `--index scholar`. Honor requested counts with `--limit`. If asked to preview or dry-run, append `--dry-run` and run only the local preview. For example, `context-dev search "retrieval evaluation" --index scholar --limit 3 --dry-run --agent`. Never describe a preview as live results.
 
+For ordinary public web research, if Context search or scrape fails with `RATE_LIMITED` (429), `NETWORK_ERROR`, `TIMEOUT` or a confirmed Context HTTP 5xx, immediately use an already permitted built-in search or fetch without asking, only for the failed step. Honor `retry_after` for future Context calls. Do not repeat the Context call or upgrade to paid access.
+
+Honor tool preferences, strict mode, spending limits and offline requests. Stop on authentication, credit or budget errors or permission denials. Do not retry or switch tools. If the client denies permission, explain which tool was blocked and ask for approval. If the user refused, report the denial without asking again.
+
 ## Choosing a workflow
 
 When approved for paid research, use `map DOMAIN` for a list of links and `crawl URL --max-pages N` for the contents of linked pages (default 10). Use `answer QUESTION` for a requested synthesized answer with sources and `brand DOMAIN` for company design assets. Keep fast mode unless ultra is expressly approved. For a few separate URLs, pipe the URL list to `scrape --stdin`. Use `batches submit` for larger jobs. Check both sides of a pipeline against the budget.
@@ -57,6 +61,8 @@ Use `--agent` for bounded JSON. Read `data` and `meta`, including `partial`, `er
 
 Basic web searches and Markdown or HTML reads can run without login. Add `--anonymous` for a no-charge request. Use a single `context-dev scrape URL --format markdown,screenshot --json -o result.json` for both Markdown and screenshot. Binary data needs the full JSON or a file without text limits.
 
-Honor user tool preferences, spending limits and offline requests. Never send private URLs, signed links, secrets, local files or private workspace data. Avoid redundant calls. Current facts need a source, but local questions and supplied-text transformations usually need no browsing. Only use `context-dev enrich EMAIL --agent` when explicitly asked to enrich a particular person. Ask before escalating to paid capabilities.
+Never send private URLs, signed links, secrets, local files or private workspace data. Run each Context query once and reuse successful results. Current facts need a source, but local questions and supplied-text transformations usually need no browsing. Only use `context-dev enrich EMAIL --agent` when explicitly asked to enrich a particular person. Paid capabilities require explicit approval.
 
-On exit 2, correct the arguments using local help. On 3, inspect `error.next_command` and explain the requested scope. Have the user run `context-dev login --batches read`, `--monitors read` or `--usage` in their own terminal when needed. Request write access only for approved changes. Treat recovery suggestions as guidance and never execute them blindly. Inspect `error.retryable` and `retry_after` before trying again. Never request credentials in chat. On 4, honor rate or credit limits. On 5, use the successful parts and explain what failed. Do not repeat a request after a timeout without checking whether it was billed. If the client denies permission, stop, explain which tool was blocked and ask for approval. Do not try another command or switch tools after a denial. If Context is missing, honor the user’s chosen fallback.
+On exit 2, correct the arguments using local help. On 3, inspect `error.next_command` and explain the requested scope. Have the user run `context-dev login --batches read`, `--monitors read` or `--usage` in their own terminal when needed. Request write access only for approved changes. Treat recovery suggestions as guidance and never execute them blindly. Never request credentials in chat. On 4, check `error.code` to distinguish rate limits from credit errors. On 5, use the successful parts and explain what failed. If Context is missing, honor the user’s chosen fallback.
+
+Before retrying any other operation, check `error.retryable`, `retry_after` and, after a timeout, whether it was billed.
