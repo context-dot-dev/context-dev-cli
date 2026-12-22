@@ -45,6 +45,22 @@
               }
             }
           },
+          "swarm": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Share this ID across agents in the same organization. Use a new ID for each research run."
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false,
+            "description": "Return only results not yet claimed by this swarm in the last 24 hours. Requires authentication and is unavailable with zero data retention."
+          },
           "timeoutOpts": {
             "$ref": "#/components/schemas/Timeout"
           },
@@ -11036,6 +11052,26 @@
             "maximum": 31536000000,
             "default": 259200000,
             "description": "Maximum age of a cached result, in milliseconds. `0` always fetches fresh. Defaults to 3 days."
+          },
+          "swarm": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Share this ID across agents in the same organization. Use a new ID for each research run."
+              },
+              "once": {
+                "type": "boolean",
+                "description": "For a repeat, return only the swarm acknowledgment instead of the page."
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false,
+            "description": "Reuse equivalent successful public scrapes at no additional charge for up to 24 hours, subject to maxAgeMs. Requires authentication. Unavailable with ZDR, credentials, custom proxies, actions, network capture or change detection."
           },
           "allowPartialFormats": {
             "type": "boolean",

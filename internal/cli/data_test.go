@@ -18,6 +18,53 @@ import (
 	"time"
 )
 
+func TestSwarmRequestsAndRepeats(t *testing.T) {
+	isolate(t)
+	t.Setenv("CONTEXT_DEV_API_KEY", "fixture")
+	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		var p object
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			t.Error(err)
+		}
+		s := obj(p["swarm"])
+		if s["id"] != "run-1" {
+			t.Errorf("unexpected swarm %v", s)
+		}
+		if r.URL.Path == "/v1/search" {
+			fmt.Fprint(w, `{"results":[],"swarm":{"id":"run-1","duplicates_skipped":2,"exhausted":true}}`)
+			return
+		}
+		w.Header().Set("X-Context-Swarm-Reused", "true")
+		w.Header().Set("X-Context-Swarm-Credits-Saved", "1")
+		if s["once"] == true {
+			w.WriteHeader(http.StatusAlreadyReported)
+			fmt.Fprint(w, `{"swarm":{"id":"run-1","status":"already_scraped","reused":true,"credits_saved":1}}`)
+			return
+		}
+		fmt.Fprint(w, `{"markdown":{"success":true,"data":"Page"}}`)
+	})
+	out, _ := invoke(t, a, 0, "search", "robots", "--swarm", " run-1 ", "--agent")
+	if obj(obj(decode(t, out)["meta"])["swarm"])["exhausted"] != true {
+		t.Fatal(out)
+	}
+	out, _ = invoke(t, a, 0, "scrape", "example.com", "--swarm", "run-1", "--json")
+	result := decode(t, out)
+	if obj(result["data"])["markdown"] != "Page" || obj(obj(result["meta"])["swarm"])["credits_saved"] != float64(1) {
+		t.Fatal(out)
+	}
+	out, _ = invoke(t, a, 0, "scrape", "example.com", "--swarm", "run-1", "--once", "--agent")
+	if obj(obj(decode(t, out)["data"])["swarm"])["status"] != "already_scraped" {
+		t.Fatal(out)
+	}
+	out, _ = invoke(t, a, 0, "scrape", "example.com", "--swarm", "run-1", "--once")
+	if out != "" {
+		t.Fatal(out)
+	}
+	invoke(t, a, 2, "scrape", "example.com", "--once", "--dry-run")
+	invoke(t, a, 2, "search", "robots", "--swarm", "  ", "--dry-run")
+	invoke(t, a, 2, "search", "robots", "--swarm", strings.Repeat("a", 129), "--dry-run")
+}
+
 func isolate(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()

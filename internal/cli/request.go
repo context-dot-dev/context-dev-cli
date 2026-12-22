@@ -60,6 +60,14 @@ var validators = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
 })
 
 func validate(name string, data object) error {
+	if swarm := obj(data["swarm"]); swarm != nil && (name == "search" || name == "scrape") {
+		if data["zdr"] == "enabled" {
+			return invalid("Swarm mode is incompatible with zero data retention")
+		}
+		if strings.TrimSpace(stringVal(swarm["id"])) == "" {
+			return invalid("Provide a non-empty swarm ID")
+		}
+	}
 	schemas, err := validators()
 	if err != nil {
 		return err
@@ -548,6 +556,13 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 	}
 	if err != nil || v == nil {
 		return nil, status, problem(1, "INVALID_RESPONSE", "Expected a JSON object from Context.dev.")
+	}
+	if r.Path == "/web/scrape" && resp.Header.Get("X-Context-Swarm-Reused") == "true" && v["swarm"] == nil {
+		swarm := object{"id": obj(p["swarm"])["id"], "reused": true}
+		if saved, err := strconv.Atoi(resp.Header.Get("X-Context-Swarm-Credits-Saved")); err == nil {
+			swarm["credits_saved"] = saved
+		}
+		v["swarm"] = swarm
 	}
 	return v, status, nil
 }

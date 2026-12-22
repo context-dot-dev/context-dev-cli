@@ -18,6 +18,9 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 	var list []any
 	var single string
 	var problems = object{}
+	if swarm := obj(v["swarm"]); swarm != nil && (name == "search" || name == "scrape") {
+		meta["swarm"] = swarm
+	}
 	switch name {
 	case "search", "history", "map", "crawl", "batches", "batchResults", "monitors", "allChanges", "monitorChanges", "allRuns", "monitorRuns", "monitorUsage", "profiles", "logs", "webhooks", "webhookAttempts":
 		key := "data"
@@ -136,6 +139,11 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 		data = v
 	case "scrape":
 		record := object{"url": params["url"]}
+		if obj(v["swarm"])["status"] == "already_scraped" {
+			record["swarm"] = v["swarm"]
+			data = record
+			break
+		}
 		if s := stringVal(v["url"]); s != "" {
 			record["url"] = s
 		}
@@ -307,6 +315,10 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 		}
 		return partial, nil
 	case "scrape":
+		if obj(v["swarm"])["status"] == "already_scraped" {
+			_, err := fmt.Fprintln(a.stderr, "Already scraped by this swarm.")
+			return false, err
+		}
 		if single == "multiple" {
 			return partial, pretty(w, data)
 		}
