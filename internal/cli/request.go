@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -260,6 +261,19 @@ func partialFailure(result object) error {
 	return &failure{Status: 5, Code: "PARTIAL_RESULT", Message: "Some results are incomplete. Review the returned data and errors before retrying.", RequestID: stringVal(result["request_id"])}
 }
 
+func mixedScrape(formats object) bool {
+	basic := formats["markdown"] == true || formats["html"] == true || formats["parse"] == true
+	if !basic {
+		return false
+	}
+	for _, name := range []string{"screenshot", "images", "bytes", "json", "highlights", "product"} {
+		if formats[name] == true {
+			return true
+		}
+	}
+	return false
+}
+
 func keyless(name string, p object) bool {
 	switch name {
 	case "search":
@@ -269,14 +283,33 @@ func keyless(name string, p object) bool {
 			onlyFields(p, "index", "limit", "query", "timeoutOpts", "tags") &&
 			onlyFields(idx, "id", "includeDomains", "excludeDomains", "date", "languages")
 	case "scrape":
-		for k, v := range obj(p["formats"]) {
-			if v == true && k != "html" && k != "markdown" && k != "parse" {
+		formats := obj(p["formats"])
+		partial := p["allowPartialFormats"] == true && mixedScrape(formats)
+		for k, v := range formats {
+			if v != true {
+				continue
+			}
+			switch k {
+			case "html", "markdown", "parse":
+			case "screenshot", "images", "bytes", "json", "highlights", "product":
+				if !partial {
+					return false
+				}
+			default:
 				return false
 			}
 		}
 		for k := range p {
 			switch k {
-			case "url", "formats", "timeoutOpts", "tags":
+			case "url", "formats", "timeoutOpts", "tags", "allowPartialFormats":
+			case "screenshotParams", "imageParams", "jsonParams", "highlightsParams", "productParams":
+				name := strings.TrimSuffix(k, "Params")
+				if name == "image" {
+					name = "images"
+				}
+				if !partial || formats[name] != true {
+					return false
+				}
 			case "markdownParams":
 				if !onlyFields(obj(p[k]), "includeLinks", "includeImages", "inlineImages", "sourcePreference") {
 					return false
@@ -346,6 +379,12 @@ func (a *application) request(ctx context.Context, name string, p object, ids ..
 			return nil, a.scopeError(f.Code, scope)
 		}
 		return nil, e
+	}
+	if name == "scrape" && cred.Token != "" && a.opts.max > 0 {
+		fm := obj(p["formats"])
+		if fm["screenshot"] == true || fm["bytes"] == true {
+			return nil, invalid(binaryLimitMessage)
+		}
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if needsKey(name, p) && cred.Source != "environment" {
@@ -484,6 +523,13 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 			f.Retry = resp.Header.Get("Retry-After")
 			f.Retryable = true
 			f.Message = "Rate limit reached. Wait before retrying."
+			if token == "" && v["error_code"] == "KEYLESS_LIMIT_REACHED" {
+				f.APIErrorCode = "KEYLESS_LIMIT_REACHED"
+				f.Retryable = false
+				seconds, _ := strconv.Atoi(f.Retry)
+				f.ErrorData = &keylessLimit{RetryAfterSeconds: seconds, SharedAcross: []string{"rest", "cli", "sdk", "mcp", "reader", "search"}}
+				f.Message = "Search and scrape share a daily keyless quota across all Context.dev interfaces. Stop until 00:00 UTC."
+			}
 			if token == "" && !a.opts.anonymous && a.clientID != "" {
 				f.NextCommand = a.loginHint("")
 			}
@@ -495,7 +541,7 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 			f.Code = "PROFILE_SESSION_EXPIRED"
 			f.NextCommand = "context-dev browser profiles"
 		}
-		if msg := stringVal(v["message"]); msg != "" && len(msg) <= 800 && (token == "" || !strings.Contains(msg, token)) {
+		if msg := stringVal(v["message"]); f.APIErrorCode == "" && msg != "" && len(msg) <= 800 && (token == "" || !strings.Contains(msg, token)) {
 			f.Message += " " + clean(msg)
 		}
 		return nil, status, f

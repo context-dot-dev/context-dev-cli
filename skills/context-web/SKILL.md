@@ -69,4 +69,6 @@ Never send private URLs, signed links, secrets, local files or private workspace
 
 On exit 2, correct the arguments using local help. On 3, inspect `error.next_command` and explain the requested scope. Have the user run `context-dev login --batches read`, `--monitors read` or `--usage` in their own terminal when needed. Request write access only for approved changes. Treat recovery suggestions as guidance and never execute them blindly. Never request credentials in chat. On 4, check `error.code` to distinguish rate limits from credit errors. On 5, use the successful parts and explain what failed. If Context is missing, honor the user’s chosen fallback.
 
+On `error.api_error_code=KEYLESS_LIMIT_REACHED`, stop keyless calls until 00:00 UTC. Search and scrape share the same quota across CLI, SDKs, REST, MCP and URL shortcuts. For mixed keyless requests, `--agent` keeps supported text and lists skipped formats in `meta.errors`. Reuse the text on exit 5.
+
 Before retrying any other operation, check `error.retryable`, `retry_after` and, after a timeout, whether it was billed.

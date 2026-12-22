@@ -53,16 +53,24 @@ func newApp(version, clientID string) *application {
 		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
+type keylessLimit struct {
+	ShouldRetry       bool     `json:"should_retry"`
+	RetryAfterSeconds int      `json:"retry_after_seconds,omitempty"`
+	SharedAcross      []string `json:"shared_across"`
+}
+
 type failure struct {
-	Status             int    `json:"-"`
-	Code               string `json:"code"`
-	Message            string `json:"message"`
-	RequestID          string `json:"request_id,omitempty"`
-	Retry              string `json:"retry_after,omitempty"`
-	Retryable          bool   `json:"retryable"`
-	NextCommand        string `json:"next_command,omitempty"`
-	RequiredPermission string `json:"required_permission,omitempty"`
-	ResumeCursor       string `json:"resume_cursor,omitempty"`
+	APIErrorCode       string        `json:"api_error_code,omitempty"`
+	ErrorData          *keylessLimit `json:"error_data,omitempty"`
+	Status             int           `json:"-"`
+	Code               string        `json:"code"`
+	Message            string        `json:"message"`
+	RequestID          string        `json:"request_id,omitempty"`
+	Retry              string        `json:"retry_after,omitempty"`
+	Retryable          bool          `json:"retryable"`
+	NextCommand        string        `json:"next_command,omitempty"`
+	RequiredPermission string        `json:"required_permission,omitempty"`
+	ResumeCursor       string        `json:"resume_cursor,omitempty"`
 }
 
 func (e *failure) Error() string { return e.Message }
