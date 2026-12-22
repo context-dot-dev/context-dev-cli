@@ -304,6 +304,9 @@ func (a *application) scrape() *cobra.Command {
 		if len(shared) > 0 {
 			p["sharedParams"] = shared
 		}
+		if c.Flags().Changed("allow-partial-formats") {
+			p["allowPartialFormats"] = allowPartial
+		}
 		if e = x.apply(p); e != nil {
 			return e
 		}
@@ -321,9 +324,7 @@ func (a *application) scrape() *cobra.Command {
 				return err
 			}
 		}
-		if c.Flags().Changed("allow-partial-formats") {
-			p["allowPartialFormats"] = allowPartial
-		} else if a.opts.agent && mixedScrape(fm) && p["allowPartialFormats"] == nil {
+		if _, specified := p["allowPartialFormats"]; !specified && a.opts.agent && mixedScrape(fm) {
 			p["allowPartialFormats"] = true
 		}
 		enabled, err := validateFormats(p, false)

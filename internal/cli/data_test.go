@@ -551,6 +551,8 @@ func TestKeylessPartialScrape(t *testing.T) {
 	invoke(t, a, 3, "scrape", "example.com", "--format", "markdown,screenshot", "--json")
 	invoke(t, a, 3, "scrape", "example.com", "--format", "screenshot", "--allow-partial-formats", "--json")
 	invoke(t, a, 3, "scrape", "example.com", "--format", "markdown,images", "--agent", "--allow-partial-formats=false")
+	invoke(t, a, 3, "scrape", "example.com", "--format", "markdown,images", "--agent", "--params", `{"allowPartialFormats":false}`)
+	invoke(t, a, 2, "scrape", "example.com", "--format", "markdown,images", "--agent", "--allow-partial-formats", "--params", `{"allowPartialFormats":false}`)
 	invoke(t, a, 3, "scrape", "example.com", "--format", "markdown,images", "--agent", "--max-age", "0")
 	t.Setenv("CONTEXT_DEV_API_KEY", "signed")
 	invoke(t, a, 2, "scrape", "example.com", "--format", "markdown,screenshot", "--agent")
