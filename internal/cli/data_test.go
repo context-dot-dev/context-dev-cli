@@ -52,11 +52,12 @@ func TestSwarmRequestsAndRepeats(t *testing.T) {
 	if obj(result["data"])["markdown"] != "Page" || obj(obj(result["meta"])["swarm"])["credits_saved"] != float64(1) {
 		t.Fatal(out)
 	}
-	out, _ = invoke(t, a, 0, "scrape", "example.com", "--swarm", "run-1", "--once", "--agent")
-	if obj(obj(decode(t, out)["data"])["swarm"])["status"] != "already_scraped" {
+	out, _ = invoke(t, a, 0, "scrape", "example.com", "--swarm", "run-1", "--once", "--agent", "--max-chars", "2")
+	result = decode(t, out)
+	if obj(obj(result["data"])["swarm"])["status"] != "already_scraped" || obj(obj(result["meta"])["swarm"])["id"] != "run-1" {
 		t.Fatal(out)
 	}
-	out, _ = invoke(t, a, 0, "scrape", "example.com", "--swarm", "run-1", "--once")
+	out, _ = invoke(t, a, 0, "scrape", "example.com", "--swarm", "run-1", "--once", "--max-chars", "2")
 	if out != "" {
 		t.Fatal(out)
 	}
