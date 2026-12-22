@@ -219,10 +219,12 @@ func validateFormats(p object, batch bool) (int, error) {
 	return enabled, nil
 }
 
+const binaryLimitMessage = "Binary data cannot be text-truncated. Omit --agent and --max-chars, then use --output FILE or --json."
+
 func (a *application) scrape() *cobra.Command {
 	var formats, patterns, include, exclude []string
 	var focus, schema, parser, wait, country, browserProfile string
-	var full, main, stdin bool
+	var full, main, stdin, allowPartial bool
 	var age time.Duration
 	var x extras
 	c := command("scrape [URL]", "Read a URL as Markdown or extract specific formats", 0, 1, func(c *cobra.Command, args []string) error {
@@ -302,6 +304,9 @@ func (a *application) scrape() *cobra.Command {
 		if len(shared) > 0 {
 			p["sharedParams"] = shared
 		}
+		if c.Flags().Changed("allow-partial-formats") {
+			p["allowPartialFormats"] = allowPartial
+		}
 		if e = x.apply(p); e != nil {
 			return e
 		}
@@ -319,13 +324,16 @@ func (a *application) scrape() *cobra.Command {
 				return err
 			}
 		}
+		if _, specified := p["allowPartialFormats"]; !specified && a.opts.agent && mixedScrape(fm) {
+			p["allowPartialFormats"] = true
+		}
 		enabled, err := validateFormats(p, false)
 		if err != nil {
 			return err
 		}
 		if fm["bytes"] == true || fm["screenshot"] == true {
-			if a.opts.max > 0 && !a.opts.dryRun {
-				return invalid("Binary data cannot be text-truncated. Omit --agent and --max-chars, then use --output FILE or --json.")
+			if a.opts.max > 0 && !a.opts.dryRun && !keyless("scrape", p) {
+				return invalid(binaryLimitMessage)
 			}
 			if enabled == 1 && !a.opts.json && !a.opts.lines && a.terminal && (a.opts.output == "" || a.opts.output == "-") && !a.opts.dryRun {
 				return invalid("Use --output FILE or redirect binary output")
@@ -341,6 +349,7 @@ func (a *application) scrape() *cobra.Command {
 	})
 	c.Example = "  context-dev scrape example.com\n  context-dev scrape example.com --format markdown,images --json\n  context-dev scrape example.com --full-page -o page.png\n  context-dev scrape example.com --schema @fields.json\n  context-dev search \"Stripe webhooks\" --urls | context-dev scrape --stdin --jsonl"
 	f := c.Flags()
+	f.BoolVar(&allowPartial, "allow-partial-formats", false, "Keep supported keyless outputs when other formats require a key (automatic with --agent)")
 	f.BoolVar(&stdin, "stdin", false, "Read up to 500 public URLs, one per line. Defaults to JSONL")
 	f.StringVar(&browserProfile, "browser-profile", "", "Saved website profile ID for one HTTPS URL (API key only)")
 	f.StringSliceVarP(&formats, "format", "f", nil, "markdown (default), html, screenshot, images, bytes, json, highlights, product, parse, network, changes")

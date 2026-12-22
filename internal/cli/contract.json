@@ -11037,6 +11037,11 @@
             "default": 259200000,
             "description": "Maximum age of a cached result, in milliseconds. `0` always fetches fresh. Defaults to 3 days."
           },
+          "allowPartialFormats": {
+            "type": "boolean",
+            "default": false,
+            "description": "When keyless, return requested Markdown, HTML or custom parse results and report a per-output error for screenshots, images, bytes, JSON, highlights or product data. Requires at least one supported output. Other restrictions and authenticated requests are unchanged."
+          },
           "timeoutOpts": {
             "$ref": "#/components/schemas/ScrapeTimeout"
           },

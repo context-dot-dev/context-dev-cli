@@ -93,7 +93,8 @@ func TestLocalPreviewsAndUsageParams(t *testing.T) {
 		{[]string{"search", "a query"}, true},
 		{[]string{"search", "a query", "--index", "scholar"}, false},
 		{[]string{"scrape", "example.com"}, true},
-		{[]string{"scrape", "example.com", "--format", "markdown,screenshot"}, false},
+		{[]string{"scrape", "example.com", "--format", "markdown,screenshot"}, true},
+		{[]string{"scrape", "example.com", "--format", "screenshot"}, false},
 		{[]string{"enrich", "jane@example.com"}, false},
 		{[]string{"usage", "--params", "{}"}, false},
 	} {
@@ -355,13 +356,23 @@ func TestRateLimitLoginHint(t *testing.T) {
 		if out != "" || calls.Load() != before+1 {
 			t.Error(args, out, calls.Load()-before)
 		}
-		if f["code"] != "RATE_LIMITED" || stringVal(f["next_command"]) != want || f["retryable"] != true ||
-			f["retry_after"] != "30" || f["request_id"] != "req-test" || !strings.Contains(stringVal(f["message"]), "Window full.") {
+		if f["code"] != "RATE_LIMITED" || stringVal(f["next_command"]) != want ||
+			f["retry_after"] != "30" || f["request_id"] != "req-test" {
+			t.Error(args, stderr)
+		}
+		if args[0] == "scrape" && (want != "" || slices.Contains(args, "--anonymous")) {
+			details := obj(f["error_data"])
+			if f["retryable"] != false || f["api_error_code"] != "KEYLESS_LIMIT_REACHED" || details["should_retry"] != false ||
+				details["retry_after_seconds"] != float64(30) || details["shared_across"] == nil || !strings.Contains(stringVal(f["message"]), "00:00 UTC") {
+				t.Error(args, stderr)
+			}
+		} else if f["retryable"] != true || !strings.Contains(stringVal(f["message"]), "Window full.") {
 			t.Error(args, stderr)
 		}
 	}
 	check("context-dev login", "search", "query")
 	check("context-dev login", "scrape", "example.com")
+	check("", "scrape", "example.com", "--anonymous")
 	check("", "search", "query", "--anonymous")
 	clientID := a.clientID
 	a.clientID = ""
@@ -513,5 +524,39 @@ func TestNullableUsageLimits(t *testing.T) {
 	out, _ = invoke(t, a, 0, "usage", "--agent")
 	if obj(obj(decode(t, out)["data"])["plan"])["requests_per_minute"] != nil {
 		t.Fatal("lost null in machine output")
+	}
+}
+
+func TestKeylessPartialScrape(t *testing.T) {
+	isolate(t)
+	var calls atomic.Int32
+	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var p object
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil || p["allowPartialFormats"] != true ||
+			obj(p["formats"])["screenshot"] != true || r.Header.Get("Authorization") != "" {
+			t.Error(p, err)
+		}
+		fmt.Fprint(w, `{"markdown":{"success":true,"data":"Useful page"},"screenshot":{"success":false,"error_code":"KEYLESS_OPTION_REQUIRES_KEY","message":"Sign in."},"isPartial":true}`)
+	})
+	for _, flags := range [][]string{{"--agent"}, {"--json", "--anonymous", "--allow-partial-formats", "--max-credits", "0"}} {
+		out, stderr := invoke(t, a, 5, append([]string{"scrape", "example.com", "--format", "markdown,screenshot"}, flags...)...)
+		result := decode(t, out)
+		meta := obj(result["meta"])
+		if obj(result["data"])["markdown"] != "Useful page" || meta["partial"] != true ||
+			obj(obj(meta["errors"])["screenshot"])["code"] != "KEYLESS_OPTION_REQUIRES_KEY" || !strings.Contains(stderr, "PARTIAL_RESULT") {
+			t.Error(out, stderr)
+		}
+	}
+	invoke(t, a, 3, "scrape", "example.com", "--format", "markdown,screenshot", "--json")
+	invoke(t, a, 3, "scrape", "example.com", "--format", "screenshot", "--allow-partial-formats", "--json")
+	invoke(t, a, 3, "scrape", "example.com", "--format", "markdown,images", "--agent", "--allow-partial-formats=false")
+	invoke(t, a, 3, "scrape", "example.com", "--format", "markdown,images", "--agent", "--params", `{"allowPartialFormats":false}`)
+	invoke(t, a, 2, "scrape", "example.com", "--format", "markdown,images", "--agent", "--allow-partial-formats", "--params", `{"allowPartialFormats":false}`)
+	invoke(t, a, 3, "scrape", "example.com", "--format", "markdown,images", "--agent", "--max-age", "0")
+	t.Setenv("CONTEXT_DEV_API_KEY", "signed")
+	invoke(t, a, 2, "scrape", "example.com", "--format", "markdown,screenshot", "--agent")
+	if calls.Load() != 2 {
+		t.Error(calls.Load())
 	}
 }

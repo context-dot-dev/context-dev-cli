@@ -48,6 +48,10 @@ Open `webhooks.md` in your editor. To read the page in your terminal, leave off 
 
 `--anonymous` ignores saved credentials, so you won't spend credits. You can search the web (up to 10 results without highlights) and read pages as Markdown or HTML within the [anonymous rate limits](https://docs.context.dev/keyless).
 
+For a mixed request, `context-dev scrape example.com --format markdown,screenshot --anonymous --agent` keeps the Markdown and reports the skipped screenshot in `meta.errors` (exit 5). Use `--allow-partial-formats` with `--json` for the same behavior. Signed-in binary output still needs unbounded JSON or a file.
+
+When `error.api_error_code` is `KEYLESS_LIMIT_REACHED`, search and scrape share the exhausted quota across all interfaces. Stop until 00:00 UTC or sign in. For temporary limits, follow `error.retryable` and `error.retry_after`.
+
 - **npm reports `ENOVERSIONS`?** If your minimum release age excludes every version, keep the npm policy in place. Wait for an eligible release or, if permitted, use a [native installer](#without-nodejs). [Upgrading from v1?](docs/cli-design.md#upgrade-safely) Audit callers first.
 - **Private local search warning?** `--anonymous` alone won't unblock search. Add `--online` to the search above to send just that public query to Context.dev. The warning depends on leftover v1 files. [Migration](docs/cli-design.md#upgrade-safely) enables online search for all v2 calls, including scripts.
 
