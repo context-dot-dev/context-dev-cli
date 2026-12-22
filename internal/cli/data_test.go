@@ -38,7 +38,7 @@ func TestSwarmRequestsAndRepeats(t *testing.T) {
 		w.Header().Set("X-Context-Swarm-Credits-Saved", "1")
 		if s["once"] == true {
 			w.WriteHeader(http.StatusAlreadyReported)
-			fmt.Fprint(w, `{"swarm":{"id":"run-1","status":"already_scraped","reused":true,"credits_saved":1}}`)
+			fmt.Fprint(w, `{"request_id":"8e62b990-fc19-49fa-ab55-c99772a11e6d","cache_metadata":{"status":"hit","age_ms":100},"swarm":{"id":"run-1","status":"already_scraped","reused":true,"credits_saved":1}}`)
 			return
 		}
 		fmt.Fprint(w, `{"markdown":{"success":true,"data":"Page"}}`)

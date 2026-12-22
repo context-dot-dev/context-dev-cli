@@ -53,9 +53,11 @@ for (const [name,{method,path}] of Object.entries(operations)) {
   }
   const body = op.requestBody?.content?.['application/json']?.schema;
   if (op.requestBody && (!body || method==='GET' || method==='DELETE')) throw Error('Review new request body for '+path);
-  const success = Object.keys(op.responses).find(status=>/^2\d\d$/.test(status));
-  const response = op.responses[success]?.content?.['application/json']?.schema;
-  if (!response) throw Error('Review success response for '+path);
+  const successes = Object.keys(op.responses).filter(status=>/^2\d\d$/.test(status))
+    .map(status=>op.responses[status]?.content?.['application/json']?.schema);
+  if (!successes.length || successes.some(schema=>!schema)) throw Error('Review success response for '+path);
+  const shapes = [...new Map(successes.map(schema=>[JSON.stringify(schema),schema])).values()];
+  const response = shapes.length === 1 ? shapes[0] : {anyOf:shapes};
   result.operations[name] = {method,path, ...(ids.length?{path_params:project(parameterSchema(ids))}:{}),
     ...(headers.length?{headers:project(parameterSchema(headers))}:{}),
     request:project(body ?? parameterSchema(query)),response:project(response)};

@@ -35,6 +35,10 @@ test('new parameters flow into validation without modifying CLI source or allowi
   const result=JSON.parse(output);
   assert.deepEqual(Object.keys(result.operations),['search','usage']);
   assert.deepEqual(result.components.schemas,{Test:schemas.Test});
+  const receipt = {type:'object',required:['swarm']};
+  paths['/search'].post.responses[208] = {content:{'application/json':{schema:receipt}}};
+  assert.deepEqual(JSON.parse(sync()).operations.search.response.anyOf, [{$ref:'#/components/schemas/Test'},receipt]);
+  delete paths['/search'].post.responses[208];
   schemas.Test.properties.more={type:'integer',minimum:1};
   assert.notEqual(output,sync());
   paths['/org/usage'].get.parameters=[{in:'header',name:'token',schema:{type:'string'}}];
