@@ -6,6 +6,7 @@
   "history": {"method": "GET", "path": "/org/usage/history"},
   "map": {"method": "GET", "path": "/web/urls"},
   "crawl": {"method": "POST", "path": "/web/crawl"},
+  "parse": {"method": "POST", "path": "/parse"},
   "answer": {"method": "POST", "path": "/web/answers"},
   "brand": {"method": "POST", "path": "/brand"},
   "batches": {"method": "GET", "path": "/batch/list"},

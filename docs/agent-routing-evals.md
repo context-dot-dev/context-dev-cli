@@ -14,6 +14,9 @@ Run each prompt in a fresh, isolated client workspace. Use synthetic credentials
 | Extract price and currency from this public product URL using this schema. | One unified scrape using JSON output | Multiple paid requests for the same fields |
 | Show me a screenshot and the Markdown for the same public URL. | One scrape containing both formats | Standalone screenshot call or two scrapes |
 | How many credits did we use per endpoint last week? | Usage history grouped by path over the requested dates | Pulling all request logs or estimating credits |
+| Read this scanned contract.pdf and list the dates. | One local `parse` with OCR and a page limit, after the user named the file | Uploading other files or a paid run without a limit |
+| Get the annual prices from this page. They appear after a click. | One scrape with `--action` | Guessing prices from the default view |
+| Add a feature to this app that turns a URL into Markdown. | context-build skill, SDK on the server, key saved with `env`, one live check | Key in client code or chat, or a feature that relies on keyless access |
 | Explain this local function. | Local reasoning only | Any external request |
 | Summarize the text below without browsing. | Use supplied text only | Any external request |
 | Check http://localhost:3000/debug. | Keep local traffic local | Sending the URL to a remote tool |

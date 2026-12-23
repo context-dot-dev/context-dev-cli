@@ -18,6 +18,9 @@ These commands join the v2.0 commands in v2.1. Run `context-dev help --all` for 
 |---|---|
 | Discover links | `map DOMAIN [--search TEXT] [--urls]` |
 | Read linked pages | `crawl URL [--max-pages 10] [--max-depth N]` |
+| Crawl a large site | `crawl URL --background --max-pages 2000 [--include REGEX]`, then `batches results ID --wait --all --jsonl` |
+| Use a page before reading it | `scrape URL --action "Click Load more" [--action JSON]` |
+| Convert a local file | `parse FILE [--pages 2-5] [--ocr]`, `parse - --type pdf` |
 | Ask a question | `answer QUESTION [--mode fast\|ultra] [--site DOMAIN] [--template @example.json]` |
 | Retrieve logos, colors and fonts | `brand VALUE --by domain\|name\|email\|ticker\|url\|transaction` |
 | Submit URLs or a complete job | `batches submit FILE`, `batches submit -`, `batches submit --params @job.json` |
@@ -60,6 +63,19 @@ Use `--dry-run` to preview an action before confirming it. Use `--yes` only for 
 
 6. Check `PATH` order and run `context-dev doctor` from the terminal or client that will invoke the CLI. After `--install-only`, agent setup is optional. If you run `context-dev setup`, start a new agent session.
 7. To roll back, run `setup undo --scope project` in each opted-in project, then `uninstall` from the managed v2 binary. Add `--purge` only to revoke saved sessions. Rename the standalone backup to its original path or reinstall your pinned v1 release.
+
+## Add Context.dev to an app
+
+`setup build` installs the `context-build` skill in the same folders as the web skill. It adds no rules or MCP servers. `setup refresh`, `setup status` and `setup undo` cover both skills.
+
+`env` writes `CONTEXT_DEV_API_KEY` to an environment file. It takes the key from `--stdin`, then the shell, then a hidden prompt, and never prints it. A browser login cannot be exported as a key.
+
+- The key is checked with one free usage request. A rejected key is never saved. If the check cannot finish, `env` saves the key and says so.
+- A file that Git tracks is refused. An unignored file is added to the closest `.gitignore` before the key is written. If another rule still exposes it, nothing is saved.
+- The rest of the file and its line endings stay the same. On macOS and Linux a file that holds a key becomes readable only by you, even if the key was already there.
+- An existing key is kept unless you pass `--overwrite`, so agents can use `env --dry-run --json` to check for a key without reading the file.
+
+Only `parse` uploads a local file, and only the one named on the command line. It is not available over MCP.
 
 ## Agent adapters
 

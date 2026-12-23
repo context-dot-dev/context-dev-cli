@@ -200,6 +200,7 @@ func TestOnlyApprovedOperations(t *testing.T) {
 		"webhookGet":      "GET /webhooks/deliveries/{delivery_id}",
 		"webhookAttempts": "GET /webhooks/deliveries/{delivery_id}/attempts",
 		"webhookRetry":    "POST /webhooks/deliveries/{delivery_id}/retry",
+		"parse":           "POST /parse",
 		"profiles":        "GET /org/browser/profiles",
 		"feedback":        "POST /feedback",
 	}
@@ -214,7 +215,7 @@ func TestOnlyApprovedOperations(t *testing.T) {
 		}
 	}
 	a := testApp(t, nil)
-	for _, cmd := range []string{"web", "news", "scholar", "people", "company", "extract", "curl", "api", "batch", "parse", "access-policies", "prefetch"} {
+	for _, cmd := range []string{"web", "news", "scholar", "people", "company", "extract", "curl", "api", "batch", "access-policies", "prefetch"} {
 		invoke(t, a, 2, cmd, "sample", "--agent")
 	}
 }

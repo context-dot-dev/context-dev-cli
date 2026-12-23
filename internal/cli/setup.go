@@ -53,6 +53,7 @@ func (a *application) setup(init bool) *cobra.Command {
 	}
 	for _, sub := range []struct{ name, description string }{
 		{"skills", "Install just the Context web skill"},
+		{"build", "Install the skill for adding Context.dev to an app's code"},
 		{"refresh", "Update only existing managed skills and instructions in this scope"},
 		{"defaults", "Prefer Context for public web research, keeping native fallback unless --strict"},
 		{"mcp", "Register local MCP research tools with supported clients"},
@@ -145,7 +146,8 @@ func detectedClients(home string) []string {
 	// Antigravity also creates ~/.gemini. Its skill file is evidence of
 	// an installation, but the empty directories left after undo are not.
 	if geminiDirOnly == filepath.Dir(agy.dir) {
-		if slices.Contains(names, "agy") || (checkParents(home, agy.skill, "Antigravity") == nil && exists(agy.skill)) {
+		if slices.Contains(names, "agy") || (checkParents(home, agy.skill, "Antigravity") == nil && exists(agy.skill)) ||
+			(checkParents(home, buildSkill(agy.skill), "Antigravity") == nil && exists(buildSkill(agy.skill))) {
 			names = slices.DeleteFunc(names, func(name string) bool { return name == "gemini" })
 		}
 	}
@@ -238,6 +240,10 @@ func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, erro
 			if path != "" {
 				result = append(result, entry{Client: cl.name, Kind: kind, Path: path, Scope: scope})
 			}
+		}
+		if kind == "build" {
+			add("skill", buildSkill(cl.skill))
+			continue
 		}
 		if kind != "mcp" {
 			add("skill", cl.skill)
@@ -509,6 +515,9 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	}
 	if kind != "undo" && len(items) > len(shell) {
 		result += " Start a fresh agent session to discover them."
+	}
+	if kind == "build" {
+		result += "\nIn your app's folder, run context-dev env to save an API key, then ask your agent to add Context.dev."
 	}
 	if !onPath() && install != nil {
 		help := install.pathHelp()

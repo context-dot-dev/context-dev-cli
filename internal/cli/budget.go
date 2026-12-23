@@ -87,6 +87,8 @@ func estimate(name string, p object) price {
 		}
 	case "crawl":
 		cost.credits = intField(p, "maxPages", 100)
+	case "parse":
+		return parsePrice(p)
 	case "enrich":
 		cost.credits = 20
 	case "scrape":
@@ -127,6 +129,35 @@ func estimate(name string, p object) price {
 		cost.unbounded = "No local credit estimate is available for this operation."
 	}
 	return cost
+}
+
+// A file costs 1 credit. Reading or describing a page adds 1 each, and the
+// page count is only known in advance for one image or a closed PDF range.
+func parsePrice(p object) price {
+	perPage := 0
+	if p["ocr"] == true || p["forceOcr"] == true {
+		perPage++
+	}
+	if p["describeFigures"] == true {
+		perPage++
+	}
+	if perPage == 0 {
+		return price{credits: 1}
+	}
+	pages := 0
+	switch p["extension"] {
+	case "pdf":
+		selected := obj(p["pdf"])
+		if end := intField(selected, "end", 0); end > 0 {
+			pages = max(0, end-intField(selected, "start", 1)+1)
+		}
+	case "jpg", "jpeg", "jpe", "png", "bmp", "webp":
+		pages = 1
+	}
+	if pages == 0 {
+		return price{credits: 1, unbounded: "OCR and figure descriptions add up to 1 credit each per page. For a PDF, limit them with --pages, such as --pages 1-5."}
+	}
+	return price{credits: 1 + pages*perPage}
 }
 
 func scrapePrice(p object, n int) price {

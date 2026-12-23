@@ -30,7 +30,8 @@ const (
 func TestWorkflowRoutes(t *testing.T) {
 	dir := isolate(t)
 	t.Setenv("CONTEXT_DEV_API_KEY", "fixture")
-	key := filepath.Join(dir, "rotate.key")
+	key, report := filepath.Join(dir, "rotate.key"), filepath.Join(dir, "report.pdf")
+	writeTestFile(t, report, "%PDF raw bytes")
 	const page = `{"data":[{"id":"row_1"}],"has_more":false}`
 	const single = `{"id":"row_1"}`
 	seen := map[string]bool{}
@@ -44,6 +45,7 @@ func TestWorkflowRoutes(t *testing.T) {
 		{"answer", "answer question --site example.com", "POST /web/answers", `{"json_content":{"result":"Here"},"sources":["https://example.com"]}`},
 		{"brand", "brand ACME --by ticker", "POST /brand", `{"brand":{"name":"ACME"}}`},
 		{"crawl", "crawl example.com --max-depth 0", "POST /web/crawl", `{"results":[{"markdown":"hello","metadata":{"url":"https://example.com","success":true}}]}`},
+		{"parse", "parse FILE --pages 2-3 --ocr --tag one,two", "POST /parse", `{"success":true,"markdown":"text","type":"pdf"}`},
 		{"batches", "batches --status running --tag one,two", "GET /batch/list", page},
 		{"batchGet", "batches get batch_1", "GET /batch/batch_1", single},
 		{"batchResults", "batches results batch_1", "GET /batch/batch_1/results", page},
@@ -90,7 +92,13 @@ func TestWorkflowRoutes(t *testing.T) {
 				}
 				b, _ := io.ReadAll(r.Body)
 				var body object
-				if len(b) > 0 && (r.Method == "GET" || r.Method == "DELETE" || json.Unmarshal(b, &body) != nil) {
+				if tc.name == "parse" {
+					q := r.URL.Query()
+					if string(b) != "%PDF raw bytes" || r.Header.Get("Content-Type") != "application/octet-stream" ||
+						q.Get("extension") != "pdf" || q.Get("ocr") != "true" || q.Get("pdf[start]") != "2" || q.Get("pdf[end]") != "3" {
+						t.Errorf("wrong upload %q %v", b, q)
+					}
+				} else if len(b) > 0 && (r.Method == "GET" || r.Method == "DELETE" || json.Unmarshal(b, &body) != nil) {
 					t.Errorf("unexpected body %q", b)
 				}
 				q := r.URL.Query()
@@ -134,8 +142,11 @@ func TestWorkflowRoutes(t *testing.T) {
 			a.in = strings.NewReader("example.com\nexample.org\n")
 			args := strings.Fields(tc.command)
 			for i, s := range args {
-				if s == "KEY" {
+				switch s {
+				case "KEY":
 					args[i] = key
+				case "FILE":
+					args[i] = report
 				}
 			}
 			out, err := invoke(t, a, 0, append(args, "--agent")...)

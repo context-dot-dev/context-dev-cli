@@ -44,15 +44,17 @@ for (const [name,{method,path}] of Object.entries(operations)) {
   const query = params.filter(p=>p.in==='query');
   const headers = params.filter(p=>p.in==='header' && ['batchSubmit','webhookRetry'].includes(name) &&
     p.name==='Idempotency-Key' && !p.required && p.schema?.type==='string');
+  // The body is the raw file. Every option travels in the query string.
+  const upload = name==='parse';
   const pathKeys = [...path.matchAll(/\{(\w+)\}/g)].map(m=>m[1]);
   if (ids.length!==pathKeys.length || pathKeys.some(k=>!ids.some(p=>p.name===k && p.required && (!p.style||p.style==='simple'))) ||
       new Set(params.map(p=>p.name)).size!==params.length || params.some(p=>!p.name || !p.schema) ||
-      params.length!==ids.length+query.length+headers.length || (method!=='GET'&&query.length) ||
+      params.length!==ids.length+query.length+headers.length || (method!=='GET'&&!upload&&query.length) ||
       query.some(p=>p.style && p.style!=='form' && !(name==='map' && ['customProxy','timeoutOpts'].includes(p.name) && p.style==='deepObject'))) {
     throw Error('Review new parameter serialization for ' + path);
   }
   const body = op.requestBody?.content?.['application/json']?.schema;
-  if (op.requestBody && (!body || method==='GET' || method==='DELETE')) throw Error('Review new request body for '+path);
+  if (upload ? body || !op.requestBody?.content?.['application/octet-stream'] : op.requestBody && (!body || method==='GET' || method==='DELETE')) throw Error('Review new request body for '+path);
   const successes = Object.keys(op.responses).filter(status=>/^2\d\d$/.test(status))
     .map(status=>op.responses[status]?.content?.['application/json']?.schema);
   if (!successes.length || successes.some(schema=>!schema)) throw Error('Review success response for '+path);

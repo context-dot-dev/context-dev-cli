@@ -239,12 +239,40 @@ func validateFormats(p object, batch bool) (int, error) {
 	return enabled, nil
 }
 
+// Steps run in the order given. Plain text is an instruction for the page,
+// and a JSON object is any other action the API supports.
+func browserActions(steps []string) ([]any, error) {
+	actions := make([]any, 0, len(steps))
+	for _, step := range steps {
+		step = strings.TrimSpace(step)
+		if step == "" {
+			return nil, invalid("--action needs an instruction, such as \"Click Load more\"")
+		}
+		if !strings.HasPrefix(step, "{") {
+			if utf8.RuneCountInString(step) > 500 {
+				return nil, invalid("Keep each --action instruction under 500 characters")
+			}
+			actions = append(actions, object{"type": "perform", "action": step})
+			continue
+		}
+		action, err := jsonObject(step)
+		if err != nil {
+			return nil, invalid("Expected an --action object such as {\"type\":\"waitFor\",\"selector\":\".results\"}")
+		}
+		actions = append(actions, action)
+	}
+	if len(actions) > 5 {
+		return nil, invalid("A page accepts up to 5 --action steps")
+	}
+	return actions, nil
+}
+
 const binaryLimitMessage = "Binary data cannot be text-truncated. Omit --agent and --max-chars, then use --output FILE or --json."
 
 func (a *application) scrape() *cobra.Command {
 	var swarm string
 	var once bool
-	var formats, patterns, include, exclude []string
+	var formats, patterns, include, exclude, steps []string
 	var focus, schema, parser, wait, country, browserProfile string
 	var full, main, stdin, allowPartial bool
 	var age time.Duration
@@ -326,6 +354,13 @@ func (a *application) scrape() *cobra.Command {
 				shared["waitFor"] = wait
 			}
 		}
+		if len(steps) > 0 {
+			actions, err := browserActions(steps)
+			if err != nil {
+				return err
+			}
+			shared["actions"] = actions
+		}
 		if len(shared) > 0 {
 			p["sharedParams"] = shared
 		}
@@ -375,7 +410,7 @@ func (a *application) scrape() *cobra.Command {
 		}
 		return a.runData(c.Context(), "scrape", p, false)
 	})
-	c.Example = "  context-dev scrape example.com\n  context-dev scrape example.com --format markdown,images --json\n  context-dev scrape example.com --full-page -o page.png\n  context-dev scrape example.com --schema @fields.json\n  context-dev search \"Stripe webhooks\" --urls | context-dev scrape --stdin --jsonl"
+	c.Example = "  context-dev scrape example.com\n  context-dev scrape example.com --format markdown,images --json\n  context-dev scrape example.com --full-page -o page.png\n  context-dev scrape example.com --schema @fields.json\n  context-dev scrape example.com --action \"Click the Pricing tab\" --action '{\"type\":\"waitFor\",\"selector\":\".price\"}'\n  context-dev search \"Stripe webhooks\" --urls | context-dev scrape --stdin --jsonl"
 	f := c.Flags()
 	f.BoolVar(&allowPartial, "allow-partial-formats", false, "Keep supported keyless outputs when other formats require a key (automatic with --agent)")
 	f.BoolVar(&stdin, "stdin", false, "Read up to 500 public URLs, one per line. Defaults to JSONL")
@@ -390,6 +425,7 @@ func (a *application) scrape() *cobra.Command {
 	f.StringSliceVar(&include, "include", nil, "Include CSS selectors")
 	f.StringSliceVar(&exclude, "exclude", nil, "Exclude CSS selectors")
 	f.StringVar(&country, "country", "", "Country code for rendering")
+	f.StringArrayVar(&steps, "action", nil, "Browser step to run before reading, such as \"Click Load more\" or a JSON action (repeatable up to 5, 1 extra credit, needs pay as you go or a subscription)")
 	f.StringVar(&wait, "wait-for", "", "Wait for a selector or number of milliseconds")
 	f.DurationVar(&age, "max-age", 0, "Maximum cache age (explicit 0 forces a fresh fetch)")
 	x.flags(c)

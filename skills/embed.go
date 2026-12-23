@@ -5,3 +5,6 @@ import _ "embed"
 
 //go:embed context-web/SKILL.md
 var Web []byte
+
+//go:embed context-build/SKILL.md
+var Build []byte
