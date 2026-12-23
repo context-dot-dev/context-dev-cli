@@ -19,7 +19,7 @@ node scripts/package.mjs 2.2.0-rc.1 --local
 node scripts/smoke-npx.mjs 2.2.0-rc.1
 ```
 
-To test all six platform packages, supply the public OAuth client ID and omit `--local`. Check the binary digests against `dist/VERSION/release/checksums.txt`. Test actual sign-in, refresh, revocation and [agent routing](agent-routing-evals.md) before promoting a candidate. Never publish local builds.
+To test all six platform packages, supply the public OAuth client ID and omit `--local`. Check the binary and `.gz` digests against `dist/VERSION/release/checksums.txt`. The installers download the `.gz` files, while `context-dev update` and Homebrew use the plain binaries, so releases need both. `scripts/install.test.mjs` runs both installers against a local release. Test actual sign-in, refresh, revocation and [agent routing](agent-routing-evals.md) before promoting a candidate. Never publish local builds.
 
 ## Release
 

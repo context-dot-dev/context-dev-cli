@@ -98,7 +98,7 @@ curl -fsSL https://www.context.dev/install.sh | sh
 Invoke-RestMethod https://www.context.dev/install.ps1 | Invoke-Expression
 ```
 
-Both installers verify the download against the release's SHA-256 checksum before starting setup. You can also inspect the [shell](packaging/install.sh) and [PowerShell](packaging/install.ps1) scripts or [download a binary](https://github.com/context-dot-dev/context-dev-cli/releases/latest).
+Both installers download a compressed binary of about 5 MB, show progress in a terminal and verify the release's SHA-256 checksums before starting setup. You can also inspect the [shell](packaging/install.sh) and [PowerShell](packaging/install.ps1) scripts or [download a binary](https://github.com/context-dot-dev/context-dev-cli/releases/latest).
 
 ## Commands
 

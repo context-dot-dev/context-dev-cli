@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {gzipSync} from 'node:zlib';
 
 process.chdir(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
 const version = process.argv[2]?.replace(/^v/,'');
@@ -49,8 +50,12 @@ for (const os of ['darwin','linux','win32']){
     execFileSync('go',['build','-mod=readonly','-trimpath','-ldflags',flags,'-o',target,'./cmd/context-dev'],{
       env:{...process.env,CGO_ENABLED:'0',GOOS:goos,GOARCH:goarch},stdio:'inherit'
     });
-    const hash=createHash('sha256').update(readFileSync(target)).digest('hex');
-    checksums.push(hash+'  '+file);
+    const bytes=readFileSync(target);
+    const hash=createHash('sha256').update(bytes).digest('hex');
+    // The installers download the smaller .gz. Updates and Homebrew use the plain binary.
+    const compressed=gzipSync(bytes,{level:9});
+    writeFileSync(target+'.gz',compressed);
+    checksums.push(hash+'  '+file,createHash('sha256').update(compressed).digest('hex')+'  '+file+'.gz');
     const platform=name+'-'+os+'-'+arch;
     nativeHashes[platform]=hash;optionalDependencies[platform]=version;
     const folder=resolve(out,os+'-'+arch);

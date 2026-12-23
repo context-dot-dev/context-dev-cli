@@ -89,7 +89,9 @@ function filesFor(root, version) {
     for (const arch of ['arm64','x64']) {
       const platform = os === 'win32' ? 'windows' : os;
       const cpu = arch === 'x64' ? 'amd64' : arch;
-      asset('release', 'context-dev-' + platform + '-' + cpu + (os === 'win32' ? '.exe' : ''));
+      const binary = 'context-dev-' + platform + '-' + cpu + (os === 'win32' ? '.exe' : '');
+      asset('release', binary);
+      asset('release', binary + '.gz');
       addPackage('@context-dot-dev/cli-' + os + '-' + arch);
     }
   }
