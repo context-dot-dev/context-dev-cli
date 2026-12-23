@@ -247,6 +247,8 @@ func (s *setupScreen) list(width int) (lines []string, spans [][2]int) {
 			mark = styleGreen + "✓" + styleReset
 		case s.stage == stageWork:
 			mark = blue("▒")
+		case r.blocked:
+			mark = dim("–")
 		case r.on:
 			mark = blue("◼")
 		}
@@ -500,7 +502,8 @@ func (s *setupScreen) pick(ctx context.Context) (bool, error) {
 		case "\x1b[B", "\x1bOB", "j":
 			s.move(1)
 		case " ":
-			if len(s.rows) > 0 {
+			// One blocked agent would stop setup for all the others.
+			if len(s.rows) > 0 && !s.rows[s.cursor].blocked {
 				s.rows[s.cursor].on = !s.rows[s.cursor].on
 			}
 		case "d":

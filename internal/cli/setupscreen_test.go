@@ -206,7 +206,8 @@ func TestSetupScreenLeavesUnusualFilesUnchecked(t *testing.T) {
 		}
 	}
 	a := testApp(t, nil)
-	screen := drive(t, a, 100, press{"enter install", "\r"}, press{"enter try a free search", "q"})
+	// Space on the blocked Claude Code row must not select it.
+	screen := drive(t, a, 100, press{"enter install", " "}, press{"enter install", "\r"}, press{"enter try a free search", "q"})
 	_, stderr := invoke(t, a, 0, "init")
 	if !strings.Contains(textFile(t, filepath.Join(home, ".codex", "AGENTS.md")), routingRule) || textFile(t, filepath.Join(home, ".claude", "CLAUDE.md")) != "Other" {
 		t.Fatal("one symlink should not block the other agent")
