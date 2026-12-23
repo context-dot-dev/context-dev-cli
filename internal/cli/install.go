@@ -313,8 +313,13 @@ func splitManualPaths(m manifest, items []entry) (rest []entry, manual []string)
 		if item.Kind == "path" {
 			if _, err := prepare(maps.Clone(m), []entry{item}, true); err != nil {
 				delete(m, item.key())
-				// Reading through a link is safe. Only writing isn't.
-				if b, err := os.ReadFile(item.Path); err != nil || bytes.Contains(b, []byte(shellMarker)) {
+				// Look through a link, but never read a pipe or a huge file.
+				var b []byte
+				target, err := filepath.EvalSymlinks(item.Path)
+				if err == nil {
+					b, _, _, err = inspectFile(target)
+				}
+				if err != nil || bytes.Contains(b, []byte(shellMarker)) {
 					manual = append(manual, item.Path)
 				}
 				continue

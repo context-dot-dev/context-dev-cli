@@ -251,7 +251,7 @@ func TestSetupScreenFitsTheTerminal(t *testing.T) {
 	}
 	// Opening the display would steal the first answer from plain prompts.
 	screen := drive(t, a, 40)
-	a.in = strings.NewReader("\n\n")
+	a.in = strings.NewReader("\n\n\n")
 	invoke(t, a, 0, "init", "--offline")
 	target, _ := nativePath()
 	if screen.all != "" || !exists(target) {
@@ -480,6 +480,50 @@ func TestUninstallSurvivesAChangedProfile(t *testing.T) {
 	}
 }
 
+func TestPlainPromptsCanSkipPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("setup does not edit profiles")
+	}
+	_, profile := setupHome(t)
+	a := testApp(t, nil)
+	a.interactive = true
+	target, _ := nativePath()
+	a.in = strings.NewReader("-\nn\n\n") // CLI only, no PATH, apply.
+	out, _ := invoke(t, a, 0, "init", "--offline")
+	if !exists(target) || textFile(t, profile) != "alias ll='ls -l'" || !strings.Contains(out, "export PATH") || strings.Contains(out, "agent session") {
+		t.Fatal("expected only the CLI and manual PATH help", out)
+	}
+}
+
+func TestUninstallNeverReadsAPipe(t *testing.T) {
+	mkfifo, err := exec.LookPath("mkfifo")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs mkfifo")
+	}
+	_, profile := setupHome(t)
+	a := testApp(t, nil)
+	drive(t, a, 100, press{"enter install", "\r"}, press{"enter try a free search", "q"})
+	invoke(t, a, 0, "init")
+	a.testDisplay = nil
+	pipe := profile + ".pipe"
+	if err := errors.Join(exec.Command(mkfifo, pipe).Run(), os.Remove(profile), os.Symlink(pipe, profile)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan string, 1)
+	go func() {
+		out, _ := invoke(t, a, 0, "uninstall", "--yes")
+		done <- out
+	}()
+	select {
+	case out := <-done:
+		if target, _ := nativePath(); exists(target) || !strings.Contains(out, "Left "+profile+" alone") {
+			t.Fatal(out)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("uninstall is waiting on a pipe")
+	}
+}
+
 func TestSplitKeys(t *testing.T) {
 	got := splitKeys("\x1b[B\x1bOA \r\x1b")
 	if want := []string{"\x1b[B", "\x1bOA", " ", "\r", "\x1b"}; !slices.Equal(got, want) {
@@ -488,19 +532,31 @@ func TestSplitKeys(t *testing.T) {
 }
 
 func TestPlainSetupPrompts(t *testing.T) {
-	home, _ := setupHome(t)
+	home, profile := setupHome(t)
 	a := testApp(t, nil)
 	a.interactive = true
 	target, _ := nativePath()
-	a.in = strings.NewReader("\n") // Input ends before the approval.
-	invoke(t, a, 0, "init", "--offline")
-	a.in = strings.NewReader("\nn\n")
-	invoke(t, a, 0, "init", "--offline")
-	if exists(target) {
+	path := "\n" // Answers the PATH question.
+	if runtime.GOOS == "windows" {
+		path = ""
+	}
+	for _, input := range []string{"", "\n", "\n" + path, "\n" + path + "n\n", "-\n" + path + "n\n"} {
+		a.in = strings.NewReader(input)
+		if out, _ := invoke(t, a, 0, "init", "--offline"); !strings.Contains(out, "Cancelled.") {
+			t.Fatalf("%q: %s", input, out)
+		}
+	}
+	if exists(target) || textFile(t, profile) != "alias ll='ls -l'" {
 		t.Fatal("installed without approval")
 	}
-	a.in = strings.NewReader("clade\nclaude\n\n")
-	_, stderr := invoke(t, a, 0, "init", "--offline")
+	a.in = strings.NewReader("clade\nclaude\n" + path + "\n")
+	out, stderr := invoke(t, a, 0, "init", "--offline")
+	if runtime.GOOS != "windows" {
+		if !strings.Contains(stderr, "Add context-dev to PATH in ~/.zshrc? [Y/n]") || !strings.Contains(stderr, "Install shell path  "+profile) ||
+			!strings.Contains(textFile(t, profile), shellBlock(profile)) || !strings.Contains(out, "Open a new terminal") || strings.Contains(out, "export PATH") {
+			t.Fatal("plain prompts should set up PATH too", out, stderr)
+		}
+	}
 	if !strings.Contains(stderr, "Unknown agent clade") || !exists(target) ||
 		!strings.Contains(textFile(t, filepath.Join(home, ".claude", "CLAUDE.md")), routingRule) ||
 		textFile(t, filepath.Join(home, ".codex", "AGENTS.md")) != "Original" {

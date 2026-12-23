@@ -324,6 +324,7 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 		return invalid("Migration is user scoped")
 	}
 	var screen *setupScreen
+	var shell []entry
 	chosen := false // Agents were just picked by hand, so Enter means yes.
 	if kind == "init" && !flags.installOnly && !flags.all && len(flags.clients) == 0 && !flags.yes && !a.opts.dryRun && flags.scope == "user" && !flags.withMCP && !flags.skipInstall && !flags.migrate && !flags.browser {
 		if a.interactive {
@@ -337,8 +338,11 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 				proceed, err = screen.pick(ctx)
 				flags.clients = screen.agents()
 				flags.installOnly = len(flags.clients) == 0
+				shell = screen.shell()
 			} else {
-				proceed, err = a.chooseAgents(&flags)
+				if proceed, err = a.chooseAgents(&flags); proceed {
+					shell = a.choosePath()
+				}
 				chosen = true
 			}
 			if err != nil {
@@ -379,9 +383,7 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	if e != nil {
 		return e
 	}
-	if screen != nil {
-		items = append(items, screen.shell()...)
-	}
+	items = append(items, shell...)
 	if kind == "mcp" || flags.withMCP {
 		mode := ""
 		switch {
@@ -505,11 +507,17 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	} else if install != nil {
 		result = "Context.dev is installed. " + result
 	}
-	if kind != "undo" && len(items) > 0 {
+	if kind != "undo" && len(items) > len(shell) {
 		result += " Start a fresh agent session to discover them."
 	}
 	if !onPath() && install != nil {
-		result += "\n" + install.pathHelp()
+		help := install.pathHelp()
+		if home, err := os.UserHomeDir(); err == nil {
+			if _, pending := shellEntries(home); pending {
+				help = "Open a new terminal to use context-dev there."
+			}
+		}
+		result += "\n" + help
 	}
 	if legacySearch() {
 		result += "\n" + legacyNotice
@@ -607,6 +615,23 @@ func (a *application) chooseAgents(flags *setupFlags) (bool, error) {
 		}
 		fmt.Fprintf(a.stderr, "Unknown agent %s. Try one of %s.\n", clean(strings.Join(unknown, ", ")), strings.Join(detected, ", "))
 	}
+}
+
+// choosePath makes the same PATH offer as the install screen.
+func (a *application) choosePath() []entry {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	items, _ := shellEntries(home)
+	var profiles []string
+	for _, item := range items {
+		profiles = append(profiles, clean(tilde(home, item.Path)))
+	}
+	if len(items) == 0 || !a.ask("Add context-dev to PATH in "+strings.Join(profiles, " and ")+"? [Y/n] ", true) {
+		return nil
+	}
+	return items
 }
 
 // npm prepends its temporary .bin directory. Check what a new shell will find.
