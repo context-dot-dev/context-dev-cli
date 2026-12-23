@@ -114,12 +114,13 @@ async function run(t, command, {env={}, stdin, tty, bin}={}) {
   const vars = {...process.env, TERM:'xterm-256color', TMPDIR:temp, TEMP:temp, TMP:temp, ...env};
   for (const key of ['NO_COLOR','CONTEXT_DEV_VERSION']) if (!(key in env)) delete vars[key];
   vars.PATH = bin ? tools : tools + delimiter + process.env.PATH;
-  const child = spawn(command[0], command.slice(1), {env:vars, stdio:['pipe','pipe','pipe']});
+  const child = spawn(command[0], command.slice(1), {env:vars, stdio:['pipe','pipe','pipe'], detached:!windows});
   let stdout = '', stderr = '';
   child.stdout.setEncoding('utf8').on('data', data => stdout += data);
   child.stderr.setEncoding('utf8').on('data', data => stderr += data);
   child.stdin.on('error', () => {}).end(stdin && !tty ? readFileSync(stdin) : '');
-  const limit = setTimeout(() => child.kill('SIGKILL'), 30_000);
+  // Stop curl too. It would otherwise hold the output open.
+  const limit = setTimeout(() => windows ? child.kill() : process.kill(-child.pid, 'SIGKILL'), 30_000);
   const code = await new Promise((done, fail) => child.on('error', fail).on('close', done));
   clearTimeout(limit);
   assert.deepEqual(readdirSync(temp), [], 'the installer left its download behind');
