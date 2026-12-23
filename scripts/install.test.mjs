@@ -126,9 +126,9 @@ async function run(t, command, {env={}, stdin, tty, bin}={}) {
   return {code, stdout, stderr, screen:stdout.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')};
 }
 
-function shellInstaller(url) {
+function shellInstaller(url, extra=[]) {
   const path = join(mkdtempSync(join(root, 'sh-')), 'install.sh');
-  writeFileSync(path, rewrite(readFileSync('packaging/install.sh', 'utf8'), [[releases, url], ["'=https'", "'=http'"]]));
+  writeFileSync(path, rewrite(readFileSync('packaging/install.sh', 'utf8'), [[releases, url], ["'=https'", "'=http'"], ...extra]));
   return path;
 }
 const os = process.platform;
@@ -146,6 +146,7 @@ const stalled = (res, bytes) => {
   res.writeHead(200, {'content-type':'application/octet-stream', 'content-length':bytes.length});
   res.write(bytes.subarray(0, bytes.length >> 1));
 };
+const silent = () => {};
 const cutOff = (res, bytes) => {
   res.writeHead(200, {'content-length':bytes.length});
   res.write(bytes.subarray(0, 20), () => res.destroy());
@@ -232,6 +233,17 @@ if (shells.length) {
     }
   });
 
+  test('a silent server fails an unattended install', async t => {
+    for (const out of await Promise.all([silent, stalled].map(async serve => {
+      const r = await release(t, os, {serve});
+      return run(t, ['sh', shellInstaller(r.url, [['--speed-time 60', '--speed-time 2']])]);
+    }))) {
+      assert.equal(out.code, 28);
+      assert.equal(out.stdout, '');
+      assert.match(out.stderr, /^curl: \(28\) .*\nDownload failed\. Nothing installed\.\n$/s);
+    }
+  });
+
   test('plain, narrow and unsized downloads stay readable', async t => {
     const r = await release(t, os);
     const script = shellInstaller(r.url);
@@ -244,9 +256,9 @@ if (shells.length) {
   });
 }
 
-function powershellInstaller(url) {
+function powershellInstaller(url, extra=[]) {
   const path = join(mkdtempSync(join(root, 'ps-')), 'install.ps1');
-  const pairs = [[releases, url], ["-ne 'https'", "-ne 'http'"]];
+  const pairs = [[releases, url], ["-ne 'https'", "-ne 'http'"], ...extra];
   if (!windows) pairs.push(['& $exe init @args', 'chmod 700 $exe; & $exe init @args']);
   writeFileSync(path, rewrite(readFileSync('packaging/install.ps1', 'utf8'), pairs));
   return path;
@@ -295,9 +307,20 @@ for (const shell of powershells) {
     }
   });
 
+  test(shell + ' fails when the server goes silent', async t => {
+    for (const out of await Promise.all([silent, stalled].map(async serve => {
+      const r = await release(t, 'windows', {serve});
+      return run(t, file(powershellInstaller(r.url, [['$patience = 60', '$patience = 2']])));
+    }))) {
+      assert.notEqual(out.code, 0);
+      assert.doesNotMatch(out.stdout, /SETUP/);
+      assert.match(out.stderr, /Download failed\. Nothing installed\. No data arrived for 2 seconds\./);
+    }
+  });
+
   test(shell + ' stops a stalled download on Ctrl-C', {skip:windows && 'needs a Unix pseudo-terminal'}, async t => {
     const body = await release(t, 'windows', {serve:stalled});
-    const headers = await release(t, 'windows', {serve:() => {}});
+    const headers = await release(t, 'windows', {serve:silent});
     const started = Date.now();
     const runs = await Promise.all([run(t, file(powershellInstaller(body.url)), {tty:{stop:' MB'}}),
       run(t, file(powershellInstaller(headers.url)), {tty:{stop:'0%'}})]);

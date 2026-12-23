@@ -73,7 +73,9 @@ install_context_dev() (
   fetch() { # NAME, then "bar" to follow its progress
     : >"$dir/$1"
     : >"$dir/headers"
-    curl -fsSL --proto '=https' --proto-redir '=https' -D "$dir/headers" "$base/$1" -o "$dir/$1" 2>"$dir/error" &
+    # Give up when no data arrives for a minute, so an unattended install cannot hang.
+    curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 60 --speed-limit 1 --speed-time 60 \
+      -D "$dir/headers" "$base/$1" -o "$dir/$1" 2>"$dir/error" &
     pid=$!
     total=0
     while [ "$width" -gt 0 ] && [ "${2:-}" = bar ] && kill -0 "$pid" 2>/dev/null; do

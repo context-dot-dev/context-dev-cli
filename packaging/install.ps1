@@ -39,8 +39,14 @@
     Write-Host -NoNewline ('  {0,3}%  {1,-15}' -f [Math]::Floor(100 * $share), $size)
   }
   # PowerShell cannot act on Ctrl-C inside a blocked network call, so return to it often.
+  # Give up when nothing arrives for a minute, so an unattended install cannot hang.
+  $patience = 60
   function Wait-Task($task, [scriptblock]$waiting = {}) {
-    while (-not $task.Wait(100)) { & $waiting }
+    $idle = [System.Diagnostics.Stopwatch]::StartNew()
+    while (-not $task.Wait(100)) {
+      if ($idle.Elapsed.TotalSeconds -ge $patience) { throw "No data arrived for $patience seconds." }
+      & $waiting
+    }
     $task.Result
   }
   # Stream the file. Invoke-WebRequest's own progress display slows Windows PowerShell 5.1 down.
