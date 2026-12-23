@@ -74,10 +74,17 @@
     if ($found.Success) { $found.Groups[1].Value }
   }
   function Assert-Asset([string]$file) {
-    $expected = Get-Expected $file
-    if (-not $expected -or (Get-FileHash -LiteralPath (Join-Path $dir $file) -Algorithm SHA256).Hash -ne $expected) {
-      throw 'Checksum mismatch. Nothing installed.'
+    # Windows PowerShell started from PowerShell 7 cannot always load Get-FileHash.
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $source = [System.IO.File]::OpenRead((Join-Path $dir $file))
+    try {
+      $actual = [BitConverter]::ToString($sha.ComputeHash($source)).Replace('-', '')
+    } finally {
+      $source.Dispose()
+      $sha.Dispose()
     }
+    $expected = Get-Expected $file
+    if (-not $expected -or $actual -ne $expected) { throw 'Checksum mismatch. Nothing installed.' }
   }
 
   $name = "context-dev-windows-$arch.exe"
