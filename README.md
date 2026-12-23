@@ -145,6 +145,17 @@ For supported signed-in operations, Context.dev sends this metadata, organizatio
 
 To omit the CLI identifier, version, platform and agent from API requests, set `CONTEXT_DEV_NO_TELEMETRY=1` or `DO_NOT_TRACK=1`. Normal API processing, billing and request logging still apply.
 
+### Share work across agents
+
+Sign in and give every agent in your organization the same run ID. Use a new ID when the task changes.
+
+```sh
+context-dev search "Stripe webhooks" --swarm webhooks-1 --urls
+context-dev scrape https://docs.stripe.com/webhooks --swarm webhooks-1 --once --json
+```
+
+Search skips results claimed in the last 24 hours, so it can return fewer results. Matching public scrapes reuse the successful page at no extra charge for up to 24 hours, subject to cache freshness. Add `--once` to receive an acknowledgment instead of duplicate content. JSON includes swarm details in `meta.swarm` when available.
+
 ### More examples
 
 <details>

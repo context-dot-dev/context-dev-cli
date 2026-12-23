@@ -45,6 +45,22 @@
               }
             }
           },
+          "swarm": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Share this ID across agents in the same organization. Use a new ID for each research run."
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false,
+            "description": "Return only results not yet claimed by this swarm in the last 24 hours. Requires authentication and is unavailable with zero data retention."
+          },
           "timeoutOpts": {
             "$ref": "#/components/schemas/Timeout"
           },
@@ -97,7 +113,14 @@
         "$ref": "#/components/schemas/ScrapeRequest"
       },
       "response": {
-        "$ref": "#/components/schemas/ScrapeResponse"
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/ScrapeResponse"
+          },
+          {
+            "$ref": "#/components/schemas/SkippedScrapeResponse"
+          }
+        ]
       }
     },
     "enrich": {
@@ -11037,6 +11060,26 @@
             "default": 259200000,
             "description": "Maximum age of a cached result, in milliseconds. `0` always fetches fresh. Defaults to 3 days."
           },
+          "swarm": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Share this ID across agents in the same organization. Use a new ID for each research run."
+              },
+              "once": {
+                "type": "boolean",
+                "description": "For a repeat, return only the swarm acknowledgment instead of the page."
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false,
+            "description": "Reuse equivalent successful public scrapes at no additional charge for up to 24 hours, subject to maxAgeMs. Requires authentication. Unavailable with ZDR, credentials, custom proxies, actions, network capture or change detection."
+          },
           "allowPartialFormats": {
             "type": "boolean",
             "default": false,
@@ -13794,6 +13837,31 @@
       "SearchResponse": {
         "type": "object",
         "properties": {
+          "swarm": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Share this ID across agents in the same organization. Use a new ID for each research run."
+              },
+              "duplicates_skipped": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "exhausted": {
+                "type": "boolean",
+                "description": "No remaining candidates in this retrieval window and no next page."
+              }
+            },
+            "required": [
+              "id",
+              "duplicates_skipped",
+              "exhausted"
+            ],
+            "additionalProperties": false
+          },
           "results": {
             "type": "array",
             "items": {
@@ -14099,6 +14167,59 @@
         ],
         "additionalProperties": false,
         "title": "Web"
+      },
+      "SkippedScrapeResponse": {
+        "type": "object",
+        "properties": {
+          "swarm": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Share this ID across agents in the same organization. Use a new ID for each research run."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "already_scraped"
+                ]
+              },
+              "reused": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              },
+              "credits_saved": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "reused",
+              "credits_saved",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          "cache_metadata": {
+            "$ref": "#/components/schemas/CacheMetadata"
+          },
+          "key_metadata": {
+            "$ref": "#/components/schemas/KeyMetadata"
+          },
+          "request_id": {
+            "$ref": "#/components/schemas/RequestId"
+          }
+        },
+        "required": [
+          "swarm",
+          "cache_metadata",
+          "request_id"
+        ]
       },
       "StockExchange": {
         "type": "string",

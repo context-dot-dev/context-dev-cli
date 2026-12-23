@@ -14,6 +14,9 @@ import (
 )
 
 type searchArgs struct {
+	Swarm *struct {
+		ID string `json:"id" jsonschema:"Shared research run ID. Requires authentication."`
+	} `json:"swarm,omitempty" jsonschema:"Skip results claimed by the team for 24 hours."`
 	Query string `json:"query" jsonschema:"What to look up on the public web"`
 	Index string `json:"index,omitempty" jsonschema:"web (default), news, scholar, people or companies"`
 	Limit int    `json:"limit,omitempty" jsonschema:"Maximum results, defaults to 5"`
@@ -21,6 +24,10 @@ type searchArgs struct {
 	Since string `json:"since,omitempty" jsonschema:"For web, news or scholar. Start date or duration, e.g. 7d for the past week."`
 }
 type scrapeArgs struct {
+	Swarm *struct {
+		ID   string `json:"id" jsonschema:"Shared research run ID. Requires authentication."`
+		Once bool   `json:"once,omitempty" jsonschema:"Return only an acknowledgment on repeats."`
+	} `json:"swarm,omitempty" jsonschema:"Reuse matching public scrapes for up to 24 hours."`
 	URL   string `json:"url" jsonschema:"A public HTTP or HTTPS URL without credentials"`
 	Focus string `json:"focus,omitempty" jsonschema:"Optional passage extraction query. Requires credits."`
 }
@@ -55,6 +62,9 @@ func (a *application) server() *mcp.Server {
 				in.Limit = 5
 			}
 			args := []string{"search", "--online", "--index=" + in.Index, fmt.Sprintf("--limit=%d", in.Limit)}
+			if in.Swarm != nil {
+				args = append(args, "--swarm="+in.Swarm.ID)
+			}
 			if in.Site != "" {
 				args = append(args, "--site="+in.Site)
 			}
@@ -66,6 +76,12 @@ func (a *application) server() *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{Name: "scrape", Annotations: read, Description: "Read a known public URL as Markdown, including documentation, articles and PDFs. Never pass private or signed URLs."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in scrapeArgs) (*mcp.CallToolResult, any, error) {
 			args := []string{"scrape"}
+			if in.Swarm != nil {
+				args = append(args, "--swarm="+in.Swarm.ID)
+				if in.Swarm.Once {
+					args = append(args, "--once")
+				}
+			}
 			if in.Focus != "" {
 				args = append(args, "--focus="+in.Focus)
 			}

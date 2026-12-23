@@ -14,7 +14,23 @@ import (
 	"golang.org/x/net/idna"
 )
 
+func applySwarm(c *cobra.Command, p object, id string, once bool) error {
+	if !c.Flags().Changed("swarm") {
+		if once {
+			return invalid("--once requires --swarm ID")
+		}
+		return nil
+	}
+	swarm := object{"id": strings.TrimSpace(id)}
+	if once {
+		swarm["once"] = true
+	}
+	p["swarm"] = swarm
+	return nil
+}
+
 func (a *application) search() *cobra.Command {
+	var swarm string
 	var index, mode, cursor, since, until, sort string
 	var sites, exclude, languages, countries, types []string
 	var limit int
@@ -85,6 +101,9 @@ func (a *application) search() *cobra.Command {
 			idx["date"] = dates
 		}
 		p := object{"query": query, "index": idx, "limit": limit}
+		if err := applySwarm(c, p, swarm, false); err != nil {
+			return err
+		}
 		if cursor != "" {
 			p["cursor"] = cursor
 		}
@@ -112,6 +131,7 @@ func (a *application) search() *cobra.Command {
 	})
 	c.Example = "  context-dev search \"Stripe webhooks\" --site docs.stripe.com --limit 3\n  context-dev search \"robotics\" --index news --since 7d\n  context-dev search \"compiler optimization\" --index scholar --agent"
 	f := c.Flags()
+	f.StringVar(&swarm, "swarm", "", "Skip results claimed by this swarm ID for 24 hours (requires sign-in)")
 	f.StringVar(&index, "index", "web", "web, news, scholar, people or companies (basic web works anonymously)")
 	f.IntVarP(&limit, "limit", "n", 5, "Results per page (1–100, anonymous up to 10)")
 	f.StringVar(&cursor, "cursor", "", "Continue with the same query, index and limit")
@@ -222,6 +242,8 @@ func validateFormats(p object, batch bool) (int, error) {
 const binaryLimitMessage = "Binary data cannot be text-truncated. Omit --agent and --max-chars, then use --output FILE or --json."
 
 func (a *application) scrape() *cobra.Command {
+	var swarm string
+	var once bool
 	var formats, patterns, include, exclude []string
 	var focus, schema, parser, wait, country, browserProfile string
 	var full, main, stdin, allowPartial bool
@@ -245,6 +267,9 @@ func (a *application) scrape() *cobra.Command {
 		}
 		fm := object{}
 		p := object{"url": target, "formats": fm}
+		if err := applySwarm(c, p, swarm, once); err != nil {
+			return err
+		}
 		for _, s := range formats {
 			fm[s] = true
 		}
@@ -317,6 +342,9 @@ func (a *application) scrape() *cobra.Command {
 			return invalid("Use --browser-profile ID to reuse a saved session with an API key. Login details are not accepted")
 		}
 		if c.Flags().Changed("browser-profile") {
+			if p["swarm"] != nil {
+				return invalid("Swarm scrapes cannot use a browser profile")
+			}
 			if stdin || args[0] == "-" || a.opts.anonymous || a.opts.profile != "" {
 				return invalid("--browser-profile requires one explicit HTTPS URL and CONTEXT_DEV_API_KEY")
 			}
@@ -365,6 +393,8 @@ func (a *application) scrape() *cobra.Command {
 	f.StringVar(&wait, "wait-for", "", "Wait for a selector or number of milliseconds")
 	f.DurationVar(&age, "max-age", 0, "Maximum cache age (explicit 0 forces a fresh fetch)")
 	x.flags(c)
+	f.StringVar(&swarm, "swarm", "", "Reuse matching public scrapes under this swarm ID for up to 24 hours (requires sign-in)")
+	f.BoolVar(&once, "once", false, "Skip the page body on a repeat scrape (requires --swarm)")
 	return dataCommand("scrape", c)
 }
 

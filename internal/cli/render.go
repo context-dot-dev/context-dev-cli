@@ -18,6 +18,11 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 	var list []any
 	var single string
 	var problems = object{}
+	swarm := obj(v["swarm"])
+	acknowledged := name == "scrape" && swarm["status"] == "already_scraped"
+	if swarm != nil && (name == "search" || name == "scrape") {
+		meta["swarm"] = swarm
+	}
 	switch name {
 	case "search", "history", "map", "crawl", "batches", "batchResults", "monitors", "allChanges", "monitorChanges", "allRuns", "monitorRuns", "monitorUsage", "profiles", "logs", "webhooks", "webhookAttempts":
 		key := "data"
@@ -136,6 +141,11 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 		data = v
 	case "scrape":
 		record := object{"url": params["url"]}
+		if acknowledged {
+			record["swarm"] = swarm
+			data = record
+			break
+		}
 		if s := stringVal(v["url"]); s != "" {
 			record["url"] = s
 		}
@@ -222,7 +232,7 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 			data = selectRecord(data)
 		}
 	}
-	if a.opts.max > 0 {
+	if a.opts.max > 0 && !acknowledged {
 		bound := func(value any) {
 			budget := a.opts.max
 			if trimText(value, &budget) {
@@ -307,6 +317,10 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 		}
 		return partial, nil
 	case "scrape":
+		if acknowledged {
+			_, err := fmt.Fprintln(a.stderr, "Already scraped by this swarm.")
+			return false, err
+		}
 		if single == "multiple" {
 			return partial, pretty(w, data)
 		}

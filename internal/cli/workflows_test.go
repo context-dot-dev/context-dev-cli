@@ -158,6 +158,22 @@ func TestWorkflowMCP(t *testing.T) {
 	isolate(t)
 	t.Setenv("CONTEXT_DEV_API_KEY", "fixture")
 	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/search" || r.URL.Path == "/v1/web/scrape" {
+			var p object
+			if json.NewDecoder(r.Body).Decode(&p) != nil || obj(p["swarm"])["id"] != "team" {
+				t.Error("missing swarm", p)
+			}
+			if r.URL.Path == "/v1/search" {
+				fmt.Fprint(w, `{"results":[],"swarm":{"id":"team","exhausted":true}}`)
+				return
+			}
+			if obj(p["swarm"])["once"] != true {
+				t.Error("missing once", p)
+			}
+			w.WriteHeader(http.StatusAlreadyReported)
+			fmt.Fprint(w, `{"swarm":{"id":"team","status":"already_scraped","reused":true,"credits_saved":1}}`)
+			return
+		}
 		if r.URL.Path != "/v1/web/urls" || r.URL.Query().Get("domain") != "example.com" {
 			t.Error(r.URL)
 		}
@@ -192,6 +208,19 @@ func TestWorkflowMCP(t *testing.T) {
 	guide, err := client.ReadResource(ctx, &mcp.ReadResourceParams{URI: "context-dev://guide"})
 	if err != nil || len(guide.Contents) != 1 || !strings.Contains(guide.Contents[0].Text, "context-dev search") {
 		t.Fatal("guide unavailable", err)
+	}
+	for _, tc := range []struct {
+		name string
+		args object
+		want string
+	}{
+		{"search", object{"query": "robots", "swarm": object{"id": "team"}}, "exhausted"},
+		{"scrape", object{"url": "example.com", "swarm": object{"id": "team", "once": true}}, "already_scraped"},
+	} {
+		r, err := client.CallTool(ctx, &mcp.CallToolParams{Name: tc.name, Arguments: tc.args})
+		if err != nil || r.IsError || !strings.Contains(r.Content[0].(*mcp.TextContent).Text, tc.want) {
+			t.Fatal(tc.name, r, err)
+		}
 	}
 	r, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "map", Arguments: object{"domain": "example.com"}})
 	if err != nil || r.IsError || !strings.Contains(r.Content[0].(*mcp.TextContent).Text, "/support") {
