@@ -12,7 +12,8 @@ import (
 // shellEntries describes the profile lines that put the CLI on PATH for every
 // new terminal. It returns none when PATH already works or when any profile the
 // shell needs can't be edited safely, such as a symlink into a dotfiles
-// repository, a read-only file or an edited copy of our lines. A partial edit would only work in some terminals.
+// repository, a read-only file or an edited copy of our lines. A partial edit
+// would only work in some terminals.
 // pending reports lines from an earlier setup that this terminal hasn't loaded.
 func shellEntries(home string) (items []entry, pending bool) {
 	target, err := nativePath()

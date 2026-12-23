@@ -1,4 +1,4 @@
 package cli
 
-// Setup does not edit profiles on Windows.
-func canReplace(string) bool { return false }
+// Windows permissions can't be judged up front, so let the write decide.
+func canReplace(string) bool { return true }

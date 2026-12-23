@@ -219,13 +219,27 @@ func TestSetupScreenLeavesUnusualFilesUnchecked(t *testing.T) {
 	// Plain prompts skip the same agent, and all of them if none is ready.
 	invoke(t, a, 0, "setup", "undo", "--yes")
 	a.testDisplay = nil
-	a.in = strings.NewReader("\n\n")
-	_, stderr = invoke(t, a, 0, "init", "--offline")
-	if !strings.Contains(stderr, "Skipping  claude-code") || !strings.Contains(stderr, "Enter for codex,") ||
-		!strings.Contains(textFile(t, filepath.Join(home, ".codex", "AGENTS.md")), routingRule) || textFile(t, filepath.Join(home, ".claude", "CLAUDE.md")) != "Other" {
-		t.Fatal("one symlink should not stop plain setup", stderr)
+	pi := filepath.Join(home, ".pi", "agent", "AGENTS.md") // Not detected at first.
+	for _, answers := range []string{"\n\n", "claude,codex\ncodex\n\n", "codex,pi\ncodex\n\n"} {
+		if strings.Contains(answers, "pi") {
+			if err := errors.Join(os.MkdirAll(filepath.Dir(pi), 0700), os.Symlink(profile, pi)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.in = strings.NewReader(answers)
+		_, stderr = invoke(t, a, 0, "init", "--offline")
+		if !strings.Contains(stderr, "Not ready  claude-code") || !strings.Contains(stderr, "Enter for codex,") ||
+			!strings.Contains(textFile(t, filepath.Join(home, ".codex", "AGENTS.md")), routingRule) || textFile(t, filepath.Join(home, ".claude", "CLAUDE.md")) != "Other" {
+			t.Fatalf("%q: one symlink should not stop plain setup\n%s", answers, stderr)
+		}
+		if strings.Contains(answers, "pi") != strings.Contains(stderr, "Not ready  pi") {
+			t.Fatal("typed agents need the same check", stderr)
+		}
+		invoke(t, a, 0, "uninstall", "--yes")
 	}
-	invoke(t, a, 0, "uninstall", "--yes")
+	if err := os.RemoveAll(filepath.Join(home, ".pi")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.RemoveAll(filepath.Join(home, ".codex")); err != nil {
 		t.Fatal(err)
 	}
@@ -520,6 +534,32 @@ func TestPlainPromptsCanSkipPath(t *testing.T) {
 	out, _ := invoke(t, a, 0, "init", "--offline")
 	if !exists(target) || textFile(t, profile) != "alias ll='ls -l'" || !strings.Contains(out, "export PATH") || strings.Contains(out, "agent session") {
 		t.Fatal("expected only the CLI and manual PATH help", out)
+	}
+}
+
+func TestSetupSkipsAReadOnlyAgent(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX permissions")
+	}
+	home, _ := setupHome(t)
+	claude := filepath.Join(home, ".claude")
+	t.Cleanup(func() { _ = os.Chmod(claude, 0700) })
+	if err := os.Chmod(claude, 0500); err != nil {
+		t.Fatal(err)
+	}
+	a := testApp(t, nil)
+	for _, plain := range []bool{true, false} {
+		a.interactive, a.in = true, strings.NewReader("\n\n\n")
+		if !plain {
+			drive(t, a, 100, press{"enter install", "\r"}, press{"enter try a free search", "q"})
+		}
+		invoke(t, a, 0, "init", "--offline="+fmt.Sprint(plain))
+		a.testDisplay = nil
+		target, _ := nativePath()
+		if !exists(target) || !strings.Contains(textFile(t, filepath.Join(home, ".codex", "AGENTS.md")), routingRule) || textFile(t, filepath.Join(claude, "CLAUDE.md")) != "Other" {
+			t.Fatal("a read-only agent folder should not stop the others, plain:", plain)
+		}
+		invoke(t, a, 0, "uninstall", "--yes")
 	}
 }
 

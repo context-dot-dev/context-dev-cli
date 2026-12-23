@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -112,7 +113,7 @@ func (s *setupScreen) load() error {
 		return err
 	}
 	s.binary = tilde(home, install.target)
-	if s.rows, err = planAgents(home); err != nil {
+	if s.rows, err = planAgents(home, detectedClients(home)); err != nil {
 		return err
 	}
 	shell, pending := shellEntries(home)
@@ -132,14 +133,14 @@ func (s *setupScreen) load() error {
 	return nil
 }
 
-// planAgents plans each detected agent alone, so one unusual file can't hide or
+// planAgents plans each agent alone, so one unusual file can't hide or
 // stop the others. The selection is planned again as a whole before writing.
-func planAgents(home string) (rows []setupRow, err error) {
+func planAgents(home string, names []string) (rows []setupRow, err error) {
 	state, err := readState()
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range detectedClients(home) {
+	for _, name := range names {
 		flags := setupFlags{clients: []string{name}, scope: "user"}
 		items, _, err := targets("init", flags, state)
 		if err != nil {
@@ -153,9 +154,15 @@ func planAgents(home string) (rows []setupRow, err error) {
 			}
 		}
 		changes, err := prepare(maps.Clone(state), items, false)
+		for _, ch := range changes {
+			if err == nil && !bytes.Equal(ch.before, ch.after) && !canReplace(ch.Path) {
+				err = fmt.Errorf("%s is read-only", ch.Path)
+			}
+		}
 		if err != nil {
 			row.on, row.blocked, row.note = false, true, "needs a look first"
 			row.files = []string{strings.ReplaceAll(clean(err.Error()), home, "~")}
+			changes = nil
 		} else if len(changes) == 0 {
 			row.note = "already set up"
 		}

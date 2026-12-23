@@ -569,7 +569,7 @@ func (a *application) chooseAgents(flags *setupFlags) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rows, err := planAgents(home)
+	rows, err := planAgents(home, detectedClients(home))
 	if err != nil {
 		return false, err
 	}
@@ -587,11 +587,16 @@ func (a *application) chooseAgents(flags *setupFlags) (bool, error) {
 		return true, nil
 	}
 	fmt.Fprintln(a.stderr, "Detected  "+strings.Join(detected, ", "))
-	for _, r := range rows {
-		if r.blocked {
-			fmt.Fprintf(a.stderr, "Skipping  %s, %s. For help run context-dev setup --client %s\n", r.client, strings.Join(r.files, " "), r.client)
+	explain := func(rows []setupRow) (blocked bool) {
+		for _, r := range rows {
+			if r.blocked {
+				blocked = true
+				fmt.Fprintf(a.stderr, "Not ready  %s, %s. For help run context-dev setup --client %s\n", r.client, strings.Join(r.files, " "), r.client)
+			}
 		}
+		return blocked
 	}
+	explain(rows)
 	everyone := "all detected"
 	if len(ready) == 0 {
 		everyone = "CLI only"
@@ -630,11 +635,20 @@ func (a *application) chooseAgents(flags *setupFlags) (bool, error) {
 			}
 			names = append(names, known[i].name)
 		}
-		if len(unknown) == 0 {
+		if len(unknown) > 0 {
+			fmt.Fprintf(a.stderr, "Unknown agent %s. Names are listed in context-dev setup --help.\n", clean(strings.Join(unknown, ", ")))
+			continue
+		}
+		// Typed names may be agents that weren't detected, so check them too.
+		// One that isn't ready would stop setup for all the others.
+		picked, err := planAgents(home, names)
+		if err != nil {
+			return false, err
+		}
+		if !explain(picked) {
 			flags.clients = names
 			return true, nil
 		}
-		fmt.Fprintf(a.stderr, "Unknown agent %s. Try one of %s.\n", clean(strings.Join(unknown, ", ")), strings.Join(detected, ", "))
 	}
 }
 
