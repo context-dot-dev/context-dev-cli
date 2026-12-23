@@ -89,7 +89,9 @@ func TestParseChecksBeforeReading(t *testing.T) {
 	a := testApp(t, nil)
 	a.in = unreadable{t}
 	invoke(t, a, 3, "parse", "-", "--type", "pdf")
-	invoke(t, a, 0, "parse", "-", "--type", "pdf", "--dry-run")
+	if out, _ := invoke(t, a, 0, "parse", "-", "--type", "pdf", "--dry-run"); obj(decode(t, out)["file"])["bytes"] != nil {
+		t.Fatal("guessed the size of an unread input", out)
+	}
 	t.Setenv("CONTEXT_DEV_API_KEY", "fixture")
 	invoke(t, a, 4, "parse", "-", "--type", "pdf", "--ocr", "--max-credits", "50")
 	invoke(t, a, 2, "parse", "-", "--type", "pdf", "--params", `{"unknown":1}`)
@@ -176,7 +178,7 @@ func TestScrapeActions(t *testing.T) {
 		t.Fatal(out)
 	}
 	for _, bad := range [][]string{
-		{"--action", " "}, {"--action", `{"type":"unknown"}`}, {"--action", "{broken"}, {"--action", strings.Repeat("é", 501)},
+		{"--action", "a", "--swarm", "team"}, {"--action", " "}, {"--action", `{"type":"unknown"}`}, {"--action", "{broken"}, {"--action", strings.Repeat("é", 501)},
 		{"--action", "a", "--action", "b", "--action", "c", "--action", "d", "--action", "e", "--action", "f"},
 		{"--action", "a", "--params", `{"sharedParams":{"actions":[{"type":"wait","milliseconds":1}]}}`},
 	} {

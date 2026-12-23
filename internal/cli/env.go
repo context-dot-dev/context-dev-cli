@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,6 +91,12 @@ func (a *application) saveKey(ctx context.Context, file string, stdin, overwrite
 	} else {
 		plan = append([]string{file + " already has " + keyVariable + ". Use --overwrite to replace it."}, plan...)
 	}
+	// The file holds a secret, so other users on this computer lose access.
+	private := mode &^ 0077
+	expose := existed && private != mode && runtime.GOOS != "windows"
+	if expose {
+		plan = append(plan, "Make "+file+" readable only by you")
+	}
 	if a.opts.dryRun {
 		return a.report(object{"dry_run": true, "file": path, "present": present, "plan": plan}, strings.Join(plan, "\n"))
 	}
@@ -121,24 +128,24 @@ func (a *application) saveKey(ctx context.Context, file string, stdin, overwrite
 	var lines []string
 	if write {
 		after := setKey(before, key)
-		// The file now holds a secret, so other users on this computer lose access.
-		private := mode &^ 0077
-		narrowed := existed && private != mode && runtime.GOOS != "windows"
-		mode = private
-		if err := (change{entry: entry{Path: path}, before: before, after: after, mode: mode, existed: existed}).apply(); err != nil {
+		if err := (change{entry: entry{Path: path}, before: before, after: after, mode: private, existed: existed}).apply(); err != nil {
 			return err
 		}
 		report["saved"], report["present"] = true, true
 		lines = append(lines, "Saved "+keyVariable+" to "+file+".")
-		if narrowed {
-			report["permissions"] = fmt.Sprintf("%04o", private)
-			lines = append(lines, "Only you can read "+file+" now.")
-		}
 		if report["verified"] != true {
 			lines = append(lines, "The key couldn't be checked with Context.dev. Try a request before you rely on it.")
 		}
 	} else {
 		lines = append(lines, plan[0])
+	}
+	if expose {
+		// A file whose contents didn't change was not rewritten above.
+		if err := os.Chmod(path, private); err != nil {
+			return fmt.Errorf("%s holds a key that other users on this computer can read. Fix its permissions: %w", file, err)
+		}
+		report["permissions"] = fmt.Sprintf("%04o", private)
+		lines = append(lines, "Only you can read "+file+" now.")
 	}
 	if ignore != nil {
 		lines = append(lines, "Added "+file+" to "+ignore.Path+".")
@@ -216,8 +223,13 @@ func (a *application) checkKey(ctx context.Context, key string) (bool, error) {
 }
 
 func emptyValue(raw []byte) bool {
-	value := strings.TrimSpace(string(raw))
-	return value == "" || value == `""` || value == "''" || strings.HasPrefix(value, "#")
+	value := bytes.TrimSpace(raw)
+	if size := quotedLength(value); size > 0 {
+		// Only a comment may follow the closing quote.
+		rest := bytes.TrimSpace(value[size:])
+		return len(bytes.TrimSpace(value[1:size-1])) == 0 && (len(rest) == 0 || rest[0] == '#')
+	}
+	return len(value) == 0 || value[0] == '#'
 }
 
 func lineEnding(b []byte) string {
@@ -305,6 +317,11 @@ func inspectRepository(ctx context.Context, path string) repository {
 	git := func(args ...string) (string, int) {
 		// Don't run a file monitor configured by the repository.
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.fsmonitor=false"}, args...)...)
+		// A hook can export the location of another repository. Ask about this folder.
+		cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool {
+			name, _, _ := strings.Cut(v, "=")
+			return slices.Contains([]string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}, name)
+		})
 		out, err := cmd.Output()
 		if err == nil {
 			return strings.TrimRight(string(out), "\r\n"), 0

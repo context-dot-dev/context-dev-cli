@@ -91,6 +91,9 @@ func TestEnvKeepsTheRestOfTheFile(t *testing.T) {
 		{"windows", "A=1\r\nB=2\r\n", "A=1\r\nB=2\r\nKEY\r\n", false},
 		{"fill", "A=1\n" + keyVariable + "=\nB=2\n", "A=1\nKEY\nB=2\n", false},
 		{"quoted empty", keyVariable + " = \"\"\r\nB=2\r\n", "KEY\r\nB=2\r\n", false},
+		{"quoted empty with a comment", keyVariable + "=\"\" # fill this in\nB=2\n", "KEY\nB=2\n", false},
+		{"blank in quotes", keyVariable + "=' '\n", "KEY\n", false},
+		{"only a comment", keyVariable + "= # fill this in\n", "KEY\n", false},
 		{"comment", "# " + keyVariable + "=old\n", "# " + keyVariable + "=old\nKEY\n", false},
 		{"similar", "MY_" + keyVariable + "=x\n", "MY_" + keyVariable + "=x\nKEY\n", false},
 		{"inside a quoted value", "NOTES=\"first\n" + keyVariable + "=placeholder\nlast\"\nB=2\n", "NOTES=\"first\n" + keyVariable + "=placeholder\nlast\"\nB=2\nKEY\n", false},
@@ -127,14 +130,46 @@ func TestEnvMakesTheFilePrivate(t *testing.T) {
 	gitRepo(t)
 	t.Setenv(keyVariable, testKey)
 	a, _ := keyApp(t, 200)
-	writeTestFile(t, ".env", "A=1\n")
-	if err := os.Chmod(".env", 0644); err != nil {
-		t.Fatal(err)
+	saved := keyVariable + "=" + testKey + "\n"
+	for _, tc := range []struct{ before, args string }{
+		{"A=1\n", "env"}, {saved, "env --overwrite"}, {saved, "env"},
+	} {
+		writeTestFile(t, ".env", tc.before)
+		if err := os.Chmod(".env", 0644); err != nil {
+			t.Fatal(err)
+		}
+		mode := func() os.FileMode {
+			info, err := os.Stat(".env")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return info.Mode().Perm()
+		}
+		out, _ := invoke(t, a, 0, append(strings.Fields(tc.args), "--dry-run")...)
+		if mode() != 0644 || !strings.Contains(out, "readable only by you") {
+			t.Fatal("preview changed or hid the permissions", out)
+		}
+		out, _ = invoke(t, a, 0, strings.Fields(tc.args)...)
+		if mode() != 0600 || !strings.Contains(out, "Only you can read .env") {
+			t.Fatal(tc.args, mode(), out)
+		}
+		if out, _ = invoke(t, a, 0, "env"); strings.Contains(out, "Only you") {
+			t.Fatal("reported a change that didn't happen", out)
+		}
 	}
-	out, _ := invoke(t, a, 0, "env")
-	info, err := os.Stat(".env")
-	if err != nil || info.Mode().Perm() != 0600 || !strings.Contains(out, "Only you can read .env") {
-		t.Fatal(info.Mode(), out, err)
+}
+
+func TestEnvIgnoresAnotherRepository(t *testing.T) {
+	other := gitRepo(t)
+	writeTestFile(t, ".gitignore", ".env\n")
+	dir := gitRepo(t)
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	t.Setenv(keyVariable, testKey)
+	a, _ := keyApp(t, 200)
+	invoke(t, a, 0, "env")
+	if !exists(filepath.Join(dir, ".gitignore")) || textFile(t, ".gitignore") != "/.env\n" {
+		t.Fatal("trusted another repository's rules")
 	}
 }
 

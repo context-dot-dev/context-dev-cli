@@ -64,6 +64,9 @@ func validate(name string, data object) error {
 		if data["zdr"] == "enabled" {
 			return invalid("Swarm mode is incompatible with zero data retention")
 		}
+		if obj(data["sharedParams"])["actions"] != nil {
+			return invalid("Swarm scrapes cannot run browser steps. Remove --swarm or --action")
+		}
 		if strings.TrimSpace(stringVal(swarm["id"])) == "" {
 			return invalid("Provide a non-empty swarm ID")
 		}
@@ -230,7 +233,11 @@ func (a *application) runData(ctx context.Context, name string, params object, u
 			preview["api_key_required"] = true
 		}
 		if file := a.opts.upload; file != nil {
-			preview["file"] = object{"name": file.name, "bytes": file.size}
+			info := object{"name": file.name}
+			if file.size > 0 {
+				info["bytes"] = file.size
+			}
+			preview["file"] = info
 		}
 		if a.opts.idempotencyKey != "" {
 			preview["headers"] = object{"Idempotency-Key": a.opts.idempotencyKey}
