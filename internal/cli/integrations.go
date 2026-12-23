@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -44,6 +45,19 @@ func clients(home string, project bool) []client {
 		}
 	}
 	opencode := filepath.Join(path("XDG_CONFIG_HOME", ".config"), "opencode")
+	goose := filepath.Join(path("XDG_CONFIG_HOME", ".config"), "goose")
+	if appData, err := os.UserConfigDir(); err == nil && runtime.GOOS == "windows" {
+		goose = filepath.Join(appData, "Block", "goose", "config")
+	}
+	if root := os.Getenv("GOOSE_PATH_ROOT"); filepath.IsAbs(root) {
+		goose = filepath.Join(root, "config")
+	}
+	// Cline's CLI and editor extensions share one home.
+	cline := path("CLINE_DIR", ".cline")
+	clineData := filepath.Join(cline, "data")
+	if data := os.Getenv("CLINE_DATA_DIR"); filepath.IsAbs(data) {
+		clineData = filepath.Clean(data)
+	}
 	ccMCP := filepath.Join(path("CLAUDE_CONFIG_DIR", ""), ".claude.json")
 	if project {
 		ccMCP = ""
@@ -61,6 +75,9 @@ func clients(home string, project bool) []client {
 		{"openclaw", "openclaw", claw, skill(claw), "", "", ""},
 		{"hermes", "hermes", path("HERMES_HOME", ".hermes"), skill(path("HERMES_HOME", ".hermes")), "", "", ""},
 		{"pi", "pi", pi, skill(pi), filepath.Join(pi, "AGENTS.md"), "", ""},
+		// Goose reads the same personal skill file as Codex.
+		{"goose", "goose", goose, skill(path("", ".agents")), filepath.Join(goose, ".goosehints"), "", ""},
+		{"cline", "cline", cline, skill(cline), filepath.Join(cline, "rules", "context-web.md"), filepath.Join(clineData, "settings", "cline_mcp_settings.json"), ""},
 	}
 	if project {
 		for i := range list {
@@ -71,7 +88,7 @@ func clients(home string, project bool) []client {
 			switch c.name {
 			case "claude-code":
 				c.rule = path("", "CLAUDE.md")
-			case "codex", "opencode", "hermes":
+			case "codex", "opencode", "hermes", "goose", "cline":
 				c.rule = path("", "AGENTS.md")
 				if c.name == "hermes" {
 					for _, name := range []string{".hermes.md", "HERMES.md"} {
@@ -360,9 +377,9 @@ func prepare(m manifest, targets []entry, undo bool) ([]change, error) {
 			if !undo && item.Kind == "mcp" && item.MCPAuth != "" && old.MCPAuth != item.MCPAuth {
 				return nil, invalid("The managed %s MCP registration uses a different credential mode. Review setup undo --client %s --dry-run before reconfiguring", item.Client, item.Client)
 			}
-			if !undo && item.Kind == "rule" && !slices.Contains(old.owners(), item.Client) {
+			if !undo && (item.Kind == "rule" || item.Kind == "skill") && !slices.Contains(old.owners(), item.Client) {
 				if item.Scope != old.Scope {
-					return nil, fmt.Errorf("rule at %s already belongs to another scope", item.Path)
+					return nil, fmt.Errorf("%s at %s already belongs to another scope", item.Kind, item.Path)
 				}
 				old.Shared = append(old.Shared, item.Client)
 				shared = true
@@ -388,6 +405,10 @@ func prepare(m manifest, targets []entry, undo bool) ([]change, error) {
 		if undo && !present {
 			delete(m, item.key())
 			continue
+		}
+		// Find out now. A failed write would roll back every other change.
+		if item.Kind == "path" && !canReplace(item.Path) {
+			return nil, fmt.Errorf("%s is read-only", item.Path)
 		}
 		after, e := edit(&item, b, undo, owned && present)
 		if e != nil {
@@ -428,14 +449,25 @@ func edit(item *entry, b []byte, undo, owned bool) ([]byte, error) {
 		}
 		item.Hash = digest(skills.Web)
 		return skills.Web, nil
-	case "rule":
+	case "rule", "path":
 		rule := routingRule
 		if item.Client == "gemini" {
 			rule = geminiRule
 		}
-		block := "<!-- context-dev:start -->\n" + rule + "\n<!-- context-dev:end -->\n"
+		marker, block := "<!-- context-dev:", "<!-- context-dev:start -->\n"+rule+"\n<!-- context-dev:end -->\n"
 		if strings.HasSuffix(item.Path, ".mdc") {
 			block = "---\nalwaysApply: true\n---\n" + block
+		}
+		if item.Kind == "path" {
+			marker, block = shellMarker, shellBlock(item.Path)
+			// People tidy their own shell profiles. A line they removed is
+			// already undone, and choosing PATH again adds it back.
+			if owned && !bytes.Contains(b, []byte(marker)) {
+				if undo {
+					return b, nil
+				}
+				owned = false
+			}
 		}
 		if owned {
 			previous := item.Block
@@ -457,7 +489,7 @@ func edit(item *entry, b []byte, undo, owned bool) ([]byte, error) {
 			item.Block = block
 			return bytes.Replace(b, []byte(previous), []byte(block), 1), nil
 		}
-		if bytes.Contains(b, []byte("<!-- context-dev:")) || strings.HasSuffix(item.Path, ".mdc") && len(b) > 0 {
+		if bytes.Contains(b, []byte(marker)) || strings.HasSuffix(item.Path, ".mdc") && len(b) > 0 {
 			return nil, fmt.Errorf("conflicting web instructions")
 		}
 		if len(b) > 0 && !bytes.HasSuffix(b, []byte("\n")) {

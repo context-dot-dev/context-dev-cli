@@ -284,7 +284,7 @@ func TestUpdateManagedInstructionsAndSettings(t *testing.T) {
 	if err != nil || string(old) != "unrelated\n" {
 		t.Fatal(err)
 	}
-	for _, client := range []string{"claude-code", "cursor", "copilot", "gemini", "windsurf", "opencode"} {
+	for _, client := range []string{"claude-code", "cursor", "copilot", "gemini", "windsurf", "opencode", "cline"} {
 		info := entry{Kind: "mcp", Client: client}
 		next, err := editJSON(&info, []byte(`{"unrelated":true}`), false, false)
 		if err != nil || !json.Valid(next) {

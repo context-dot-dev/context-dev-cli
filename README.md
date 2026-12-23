@@ -59,15 +59,17 @@ When `error.api_error_code` is `KEYLESS_LIMIT_REACHED`, search and scrape share 
 
 The CLI runs on macOS, Linux, and Windows (x64 and ARM64). The [install command](#install) requires Node.js 20+. [Upgrading from v1?](docs/cli-design.md#upgrade-safely)
 
-1. **Choose your agents.** If prompted, press Enter for all detected agents, type the names you want, or enter `-` for just the CLI.
-2. **Review the changes.** The `-y` flag approves only the npm download. Confirm the setup plan and sign in if you'd like.
-3. **Check your install.** Run `context-dev version`. You can now use `context-dev` directly without Node.js or npm.
+1. **Choose your agents.** Every detected agent starts checked. Use the arrow keys and Space to change the selection.
+2. **Review and install.** The `-y` flag approves only the npm download. Press `d` to list every file, then Enter to approve them. Setup can also add the CLI to your `PATH` in your shell profile. Uncheck that row to skip it.
+3. **Check your install.** Open a new terminal and run `context-dev version`. You can now use `context-dev` directly without Node.js or npm.
 
 **`init` refuses to replace an unmanaged file?** [Check what owns the file](docs/cli-design.md#upgrade-safely) before retrying. Leave unknown files alone.
 
-After the download, `init` installs the CLI and agent files locally without using your anonymous quota. To test an anonymous search and page read separately, run `context-dev doctor --live`.
+With `NO_COLOR`, `TERM=dumb` or a very small terminal, `init` asks the same questions as plain text.
 
-Use `init --offline` to skip the sign-in prompt or `init --browser` to require browser sign-in. If your terminal can't find `context-dev`, [check your PATH](#troubleshooting).
+After the download, `init` installs the CLI and agent files locally without using your anonymous quota. The search offered at the end is optional and counts toward it. To test an anonymous search and page read separately, run `context-dev doctor --live`.
+
+Use `init --offline` to skip the search and sign-in offers or `init --browser` to require browser sign-in. If your terminal can't find `context-dev`, [check your PATH](#troubleshooting).
 
 <details>
 <summary><strong>Install just the CLI or pin a version for CI</strong></summary>
@@ -336,7 +338,7 @@ Look for `scrape` in the tool trace. You control tool approvals in your client.
 <details>
 <summary><strong>Supported clients, local MCP, and setup options</strong></summary>
 
-Choose from `agy` (Antigravity CLI, personal skill only), `claude-code`, `codex`, `copilot`, `cursor`, `gemini`, `hermes`, `openclaw`, `opencode`, `pi`, and `windsurf`. Separate multiple clients with commas, as in `--client codex,claude-code`. See [client support](docs/cli-design.md#agent-adapters) for the files each client uses.
+Choose from `agy` (Antigravity CLI, personal skill only), `claude-code`, `cline`, `codex`, `copilot`, `cursor`, `gemini`, `goose`, `hermes`, `openclaw`, `opencode`, `pi`, and `windsurf`. Separate multiple clients with commas, as in `--client codex,claude-code`. See [client support](docs/cli-design.md#agent-adapters) for the files each client uses.
 
 | Command | What it does |
 | --- | --- |
@@ -419,7 +421,7 @@ Diagnostics go to standard error. For machine-readable errors, check `error.retr
 
 ## Troubleshooting
 
-- **Command not found?** Setup leaves your shell profile alone. On macOS or Linux, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile. On Windows, add `%USERPROFILE%\.local\bin` to your user PATH. Reopen your terminal and run `context-dev doctor`.
+- **Command not found?** Open a new terminal first. Interactive setup can add the CLI to `PATH` for Zsh, Bash and Fish. It leaves symlinked and read-only profiles alone. To do it yourself on macOS or Linux, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile. On Windows, add `%USERPROFILE%\.local\bin` to your user PATH. Reopen your terminal and run `context-dev doctor`.
 - **Rate limit during a live check or an older install?** Run `context-dev doctor` to check the local installation. Wait for the retry interval before running `context-dev doctor --live` again.
 - **Agent can't see the CLI?** Run `context-dev setup status` in the same environment and restart the client.
 - **Request timed out?** Check [service status](https://status.context.dev). A signed-in request may have used credits. Check `context-dev usage` or `context-dev logs` before retrying.
@@ -438,7 +440,7 @@ Choose your shell to see how to enable tab completion.
 | PowerShell | `context-dev completion powershell --help` |
 
 - Run `context-dev update --check` to check for a release and `context-dev update` to install it. Afterward, review `context-dev setup refresh --dry-run` before running `context-dev setup refresh`.
-- Undo project settings from each project with `context-dev setup undo --scope project`. Then run `context-dev uninstall` to remove the managed binary and personal integrations. Saved logins remain unless you add `--purge`.
+- Undo project settings from each project with `context-dev setup undo --scope project`. Then run `context-dev uninstall` to remove the managed binary, personal integrations and any `PATH` line that setup added. If your shell profile was linked, edited or made read-only since setup, uninstall leaves it alone and tells you which lines to remove. Saved logins remain unless you add `--purge`.
 - If you installed through another package manager, use it to update or uninstall.
 
 </details>

@@ -23,6 +23,8 @@ type setupFlags struct {
 const (
 	probeQuery = "Context.dev web search"
 	probePage  = "https://docs.context.dev/introduction"
+
+	legacyNotice = "Legacy installation detected. Review scripts before using init --migrate. For a single public query use search --online."
 )
 
 func (a *application) setup(init bool) *cobra.Command {
@@ -35,14 +37,14 @@ func (a *application) setup(init bool) *cobra.Command {
 	c := command(name, summary, 0, 0, run)
 	c.Annotations = map[string]string{"preview": "yes"}
 	f := c.PersistentFlags()
-	f.StringSliceVar(&flags.clients, "client", nil, "Clients: codex, claude-code, cursor, opencode, agy (user only), gemini, copilot, windsurf, openclaw, hermes, pi")
+	f.StringSliceVar(&flags.clients, "client", nil, "Clients: codex, claude-code, cursor, opencode, agy (user only), gemini, copilot, windsurf, openclaw, hermes, pi, goose, cline")
 	f.BoolVar(&flags.all, "all", false, "Select all detected clients")
 	f.BoolVarP(&flags.yes, "yes", "y", false, "Apply the displayed setup without prompting (except strict mode)")
 	f.StringVar(&flags.scope, "scope", "user", "user or project")
 	c.Example = "  context-dev " + name + " --dry-run\n  context-dev " + name + " --client codex,claude-code"
 	if init {
 		f.BoolVar(&flags.browser, "browser", false, "Also sign in through the browser")
-		f.BoolVar(&flags.offline, "offline", false, "Skip the optional browser sign-in prompt")
+		f.BoolVar(&flags.offline, "offline", false, "Finish without offering a sample search or sign-in")
 		f.BoolVar(&flags.installOnly, "install-only", false, "Install just the executable without editing agent settings")
 		f.BoolVar(&flags.skipInstall, "skip-install", false, "Only configure the current installation")
 		f.BoolVar(&flags.migrate, "migrate", false, "Confirm that root search now sends queries online after auditing old scripts")
@@ -131,7 +133,8 @@ func detectedClients(home string) []string {
 			agy = c
 		}
 		_, err := exec.LookPath(c.binary)
-		if err != nil && !exists(c.dir) {
+		// A popular database migration tool is also named goose.
+		if (err != nil || c.name == "goose") && !exists(c.dir) {
 			continue
 		}
 		if c.name == "gemini" && err != nil && !exists(c.mcp) {
@@ -194,15 +197,19 @@ func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, erro
 		slices.SortFunc(selected, func(a, b entry) int { return strings.Compare(a.key(), b.key()) })
 		return selected, nil, nil
 	}
-	if kind == "undo" {
+	if kind == "undo" || kind == "uninstall" {
 		var result []entry
 		for _, item := range m {
 			if item.Scope != scope {
 				continue
 			}
+			// Disconnecting agents keeps the command itself reachable.
+			if item.Kind == "path" && kind == "undo" {
+				continue
+			}
 			if len(flags.clients) != 0 {
-				// Several clients can read the same project AGENTS.md. Keep its
-				// one managed block until the last configured client is removed.
+				// Several clients can read the same AGENTS.md or skill. Keep the
+				// one managed copy until the last configured client is removed.
 				remaining := slices.DeleteFunc(item.owners(), func(name string) bool {
 					return slices.Contains(flags.clients, name)
 				})
@@ -257,15 +264,24 @@ func targets(kind string, flags setupFlags, m manifest) ([]entry, []string, erro
 	}
 	return result, notices, nil
 }
-func (a *application) confirm(prompt string) bool {
+func (a *application) confirm(prompt string) bool { return a.ask(prompt+" [y/N] ", false) }
+
+// ask returns enter for a bare Enter. A closed input is always a no.
+func (a *application) ask(prompt string, enter bool) bool {
 	if !a.interactive {
 		return false
 	}
-	fmt.Fprint(a.stderr, prompt+" [y/N] ")
+	fmt.Fprint(a.stderr, prompt)
 	reader := bufio.NewReader(a.in)
 	a.in = reader
-	line, _ := reader.ReadString('\n')
-	return strings.EqualFold(strings.TrimSpace(line), "y") || strings.EqualFold(strings.TrimSpace(line), "yes")
+	line, err := reader.ReadString('\n')
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return true
+	case "":
+		return enter && err == nil
+	}
+	return false
 }
 
 func setupPlanError(err error, kind string, flags setupFlags, items []entry) error {
@@ -307,13 +323,35 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	if flags.migrate && flags.scope != "user" {
 		return invalid("Migration is user scoped")
 	}
+	var screen *setupScreen
+	var shell []entry
+	chosen := false // Agents were just picked by hand, so Enter means yes.
 	if kind == "init" && !flags.installOnly && !flags.all && len(flags.clients) == 0 && !flags.yes && !a.opts.dryRun && flags.scope == "user" && !flags.withMCP && !flags.skipInstall && !flags.migrate && !flags.browser {
 		if a.interactive {
-			proceed, err := a.chooseAgents(&flags)
+			var proceed bool
+			var err error
+			if screen, err = a.newSetupScreen(); err != nil {
+				return err
+			}
+			if screen != nil {
+				defer screen.close()
+				proceed, err = screen.pick(ctx)
+				flags.clients = screen.agents()
+				flags.installOnly = len(flags.clients) == 0
+				shell = screen.shell()
+			} else {
+				if proceed, err = a.chooseAgents(&flags); proceed {
+					shell = a.choosePath()
+				}
+				chosen = true
+			}
 			if err != nil {
 				return err
 			}
 			if !proceed {
+				if screen != nil {
+					screen.close()
+				}
 				return a.report(object{"applied": false}, "Cancelled.")
 			}
 		} else if !a.opts.json && !a.opts.lines && !a.opts.noInput {
@@ -321,9 +359,18 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 			flags.installOnly, flags.yes = true, true
 		}
 	}
+	work, stopWatching := ctx, func() {}
+	if screen != nil {
+		work, stopWatching = screen.watch(ctx)
+		defer stopWatching()
+	}
+	release := func() {}
 	if !a.opts.dryRun {
-		release, e := lock(ctx, "setup")
-		if e != nil {
+		var e error
+		if release, e = lock(work, "setup"); e != nil {
+			if work.Err() != nil {
+				return problem(130, "INTERRUPTED", "Operation interrupted. No changes applied.")
+			}
 			return e
 		}
 		defer release()
@@ -336,6 +383,7 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	if e != nil {
 		return e
 	}
+	items = append(items, shell...)
 	if kind == "mcp" || flags.withMCP {
 		mode := ""
 		switch {
@@ -393,13 +441,18 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	if a.opts.dryRun {
 		return a.report(object{"dry_run": true, "plan": plan}, description)
 	}
-	needsConfirmation := flags.strict && !flags.confirmStrict || !flags.strict && !flags.yes && (len(changes) > 0 || kind == "init")
+	// The setup screen lists the same files and its Enter key approves them.
+	needsConfirmation := screen == nil && (flags.strict && !flags.confirmStrict || !flags.strict && !flags.yes && (len(changes) > 0 || kind == "init"))
 	if needsConfirmation {
 		if !a.interactive {
 			return invalid("Review --dry-run, then pass --yes to apply. Strict mode requires --confirm-strict.")
 		}
 		fmt.Fprintln(a.stderr, description)
-		if !a.confirm("Apply these changes?") {
+		prompt := "Apply these changes? [y/N] "
+		if chosen {
+			prompt = "Apply these changes? [Y/n] "
+		}
+		if !a.ask(prompt, chosen) {
 			return a.report(object{"applied": false}, "Cancelled.")
 		}
 	}
@@ -414,9 +467,15 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 			return fmt.Errorf("native tools unchanged. Verification failed: %w", e)
 		}
 	}
+	if work.Err() != nil {
+		return problem(130, "INTERRUPTED", "Operation interrupted. No changes applied.")
+	}
 	if install != nil {
 		if err := install.apply(); err != nil {
 			return err
+		}
+		if work.Err() != nil && len(changes) > 0 {
+			return problem(130, "INTERRUPTED", "Operation interrupted. The CLI is installed and your agent and shell files are unchanged.")
 		}
 	}
 	if len(changes) > 0 || kind == "undo" {
@@ -433,6 +492,14 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 			return e
 		}
 	}
+	if screen != nil {
+		// Everything is in place, so Ctrl-C now only skips the offers.
+		flags.offline = flags.offline || work.Err() != nil
+		stopWatching()
+		// The last page can stay open. Don't block other commands meanwhile.
+		release()
+		return a.finishSetup(ctx, screen, install, flags)
+	}
 	report := object{"applied": true, "changed": len(changes), "plan": plan, "on_path": onPath()}
 	result := fmt.Sprintf("Applied %d integration changes.", len(changes))
 	if flags.installOnly {
@@ -440,14 +507,20 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	} else if install != nil {
 		result = "Context.dev is installed. " + result
 	}
-	if kind != "undo" && len(items) > 0 {
+	if kind != "undo" && len(items) > len(shell) {
 		result += " Start a fresh agent session to discover them."
 	}
 	if !onPath() && install != nil {
-		result += "\n" + install.pathHelp()
+		help := install.pathHelp()
+		if home, err := os.UserHomeDir(); err == nil {
+			if _, pending := shellEntries(home); pending {
+				help = "Open a new terminal to use context-dev there."
+			}
+		}
+		result += "\n" + help
 	}
 	if legacySearch() {
-		result += "\nLegacy installation detected. Review scripts before using init --migrate. For a single public query use search --online."
+		result += "\n" + legacyNotice
 	}
 	if flags.strict {
 		report["verified"] = true
@@ -469,18 +542,24 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	if flags.browser {
 		return a.signIn(ctx, false, requestedAccess{})
 	}
-	if kind == "init" && a.interactive && !flags.yes && !flags.offline && !flags.installOnly &&
-		!a.opts.anonymous && a.clientID != "" && os.Getenv("CONTEXT_DEV_API_KEY") == "" {
-		marker, err := statePath("profiles", a.profile())
-		if err != nil || exists(marker) || !a.confirm("Sign in now in your browser for more indexes and formats?") {
-			return nil
+	if kind == "init" && a.interactive && !flags.yes && !flags.offline && !flags.installOnly && a.canSignIn() &&
+		a.confirm("Sign in now in your browser for more indexes and formats?") {
+		return a.optionalSignIn(ctx)
+	}
+	return nil
+}
+
+func (a *application) canSignIn() bool {
+	marker, err := statePath("profiles", a.profile())
+	return err == nil && !exists(marker) && !a.opts.anonymous && a.clientID != "" && os.Getenv("CONTEXT_DEV_API_KEY") == ""
+}
+
+func (a *application) optionalSignIn(ctx context.Context) error {
+	if err := a.signIn(ctx, false, requestedAccess{}); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		if err := a.signIn(ctx, false, requestedAccess{}); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			fmt.Fprintf(a.stderr, "Sign-in didn't finish. Setup is complete. To try again, run %s.\n", a.loginHint(""))
-		}
+		fmt.Fprintf(a.stderr, "Sign-in didn't finish. Setup is complete. To try again, run %s.\n", a.loginHint(""))
 	}
 	return nil
 }
@@ -490,7 +569,17 @@ func (a *application) chooseAgents(flags *setupFlags) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	detected := detectedClients(home)
+	rows, err := planAgents(home, detectedClients(home))
+	if err != nil {
+		return false, err
+	}
+	var detected, ready []string
+	for _, r := range rows {
+		detected = append(detected, r.client)
+		if !r.blocked {
+			ready = append(ready, r.client)
+		}
+	}
 	fmt.Fprint(a.stderr, "Context.dev  ·  Search and read the web\n\n")
 	if len(detected) == 0 {
 		fmt.Fprintln(a.stderr, "No agents detected. You can add them later with context-dev setup.")
@@ -498,28 +587,86 @@ func (a *application) chooseAgents(flags *setupFlags) (bool, error) {
 		return true, nil
 	}
 	fmt.Fprintln(a.stderr, "Detected  "+strings.Join(detected, ", "))
+	explain := func(rows []setupRow) (blocked bool) {
+		for _, r := range rows {
+			if r.blocked {
+				blocked = true
+				fmt.Fprintf(a.stderr, "Not ready  %s, %s. For help run context-dev setup --client %s\n", r.client, strings.Join(r.files, " "), r.client)
+			}
+		}
+		return blocked
+	}
+	explain(rows)
+	everyone := "all detected"
+	if len(ready) == 0 {
+		everyone = "CLI only"
+	} else if len(ready) < len(detected) {
+		everyone = strings.Join(ready, ", ")
+	}
 	fmt.Fprintln(a.stderr, "Install the web skill and prefer Context.dev for public research where supported.")
 	fmt.Fprintln(a.stderr, "Built-in tools stay available. Undo with context-dev setup undo.")
-	fmt.Fprint(a.stderr, "Enter for all detected, comma-separated names, - for CLI only, or q to cancel  ")
 	reader := bufio.NewReader(a.in)
 	a.in = reader
-	line, err := reader.ReadString('\n')
-	if err != nil {
-		return false, nil
-	}
-	switch strings.TrimSpace(line) {
-	case "q", "Q":
-		return false, nil
-	case "-":
-		flags.installOnly = true
-	case "":
-		flags.clients = detected
-	default:
+	known := clients(home, false)
+	for {
+		fmt.Fprint(a.stderr, "Enter for "+everyone+", comma-separated names, - for CLI only, or q to cancel  ")
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return false, nil
+		}
+		switch strings.TrimSpace(line) {
+		case "q", "Q":
+			return false, nil
+		case "-":
+			flags.installOnly = true
+			return true, nil
+		case "":
+			flags.clients, flags.installOnly = ready, len(ready) == 0
+			return true, nil
+		}
+		var names, unknown []string
 		for _, name := range strings.Split(line, ",") {
-			flags.clients = append(flags.clients, strings.TrimSpace(name))
+			name = strings.ToLower(strings.TrimSpace(name))
+			// Accept the command people type, such as claude for claude-code.
+			i := slices.IndexFunc(known, func(c client) bool { return c.name == name || c.binary == name })
+			if i < 0 {
+				unknown = append(unknown, name)
+				continue
+			}
+			names = append(names, known[i].name)
+		}
+		if len(unknown) > 0 {
+			fmt.Fprintf(a.stderr, "Unknown agent %s. Names are listed in context-dev setup --help.\n", clean(strings.Join(unknown, ", ")))
+			continue
+		}
+		// Typed names may be agents that weren't detected, so check them too.
+		// One that isn't ready would stop setup for all the others.
+		picked, err := planAgents(home, names)
+		if err != nil {
+			return false, err
+		}
+		if !explain(picked) {
+			flags.clients = names
+			return true, nil
 		}
 	}
-	return true, nil
+}
+
+// choosePath makes the same PATH offer as the install screen.
+func (a *application) choosePath() []entry {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	items, _ := shellEntries(home)
+	var profiles []string
+	for _, item := range items {
+		profiles = append(profiles, clean(tilde(home, item.Path)))
+	}
+	if len(items) == 0 || !a.ask("Add context-dev to PATH in "+strings.Join(profiles, " and ")+"? [Y/n] ", true) {
+		return nil
+	}
+	return items
 }
 
 // npm prepends its temporary .bin directory. Check what a new shell will find.

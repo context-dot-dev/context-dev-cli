@@ -29,6 +29,7 @@ type application struct {
 	now                            func() time.Time
 	auth                           vault
 	openBrowser                    func(string) error
+	testDisplay                    func() *display
 	pollInterval                   time.Duration
 	opts                           options
 }
