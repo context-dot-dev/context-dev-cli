@@ -569,7 +569,17 @@ func (a *application) chooseAgents(flags *setupFlags) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	detected := detectedClients(home)
+	rows, err := planAgents(home)
+	if err != nil {
+		return false, err
+	}
+	var detected, ready []string
+	for _, r := range rows {
+		detected = append(detected, r.client)
+		if !r.blocked {
+			ready = append(ready, r.client)
+		}
+	}
 	fmt.Fprint(a.stderr, "Context.dev  ·  Search and read the web\n\n")
 	if len(detected) == 0 {
 		fmt.Fprintln(a.stderr, "No agents detected. You can add them later with context-dev setup.")
@@ -577,13 +587,24 @@ func (a *application) chooseAgents(flags *setupFlags) (bool, error) {
 		return true, nil
 	}
 	fmt.Fprintln(a.stderr, "Detected  "+strings.Join(detected, ", "))
+	for _, r := range rows {
+		if r.blocked {
+			fmt.Fprintf(a.stderr, "Skipping  %s, %s. For help run context-dev setup --client %s\n", r.client, strings.Join(r.files, " "), r.client)
+		}
+	}
+	everyone := "all detected"
+	if len(ready) == 0 {
+		everyone = "CLI only"
+	} else if len(ready) < len(detected) {
+		everyone = strings.Join(ready, ", ")
+	}
 	fmt.Fprintln(a.stderr, "Install the web skill and prefer Context.dev for public research where supported.")
 	fmt.Fprintln(a.stderr, "Built-in tools stay available. Undo with context-dev setup undo.")
 	reader := bufio.NewReader(a.in)
 	a.in = reader
 	known := clients(home, false)
 	for {
-		fmt.Fprint(a.stderr, "Enter for all detected, comma-separated names, - for CLI only, or q to cancel  ")
+		fmt.Fprint(a.stderr, "Enter for "+everyone+", comma-separated names, - for CLI only, or q to cancel  ")
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			return false, nil
@@ -595,7 +616,7 @@ func (a *application) chooseAgents(flags *setupFlags) (bool, error) {
 			flags.installOnly = true
 			return true, nil
 		case "":
-			flags.clients = detected
+			flags.clients, flags.installOnly = ready, len(ready) == 0
 			return true, nil
 		}
 		var names, unknown []string

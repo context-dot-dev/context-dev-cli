@@ -215,6 +215,25 @@ func TestSetupScreenLeavesUnusualFilesUnchecked(t *testing.T) {
 	if !strings.Contains(escapes.ReplaceAllString(screen.all, ""), "needs a look first") || !strings.Contains(stderr, "export PATH=") {
 		t.Fatal("expected an explanation and manual PATH help", stderr)
 	}
+
+	// Plain prompts skip the same agent, and all of them if none is ready.
+	invoke(t, a, 0, "setup", "undo", "--yes")
+	a.testDisplay = nil
+	a.in = strings.NewReader("\n\n")
+	_, stderr = invoke(t, a, 0, "init", "--offline")
+	if !strings.Contains(stderr, "Skipping  claude-code") || !strings.Contains(stderr, "Enter for codex,") ||
+		!strings.Contains(textFile(t, filepath.Join(home, ".codex", "AGENTS.md")), routingRule) || textFile(t, filepath.Join(home, ".claude", "CLAUDE.md")) != "Other" {
+		t.Fatal("one symlink should not stop plain setup", stderr)
+	}
+	invoke(t, a, 0, "uninstall", "--yes")
+	if err := os.RemoveAll(filepath.Join(home, ".codex")); err != nil {
+		t.Fatal(err)
+	}
+	a.in = strings.NewReader("\n\n")
+	_, stderr = invoke(t, a, 0, "init", "--offline")
+	if target, _ := nativePath(); !exists(target) || !strings.Contains(stderr, "Enter for CLI only,") {
+		t.Fatal("expected the CLI alone", stderr)
+	}
 }
 
 func TestSetupScreenFitsTheTerminal(t *testing.T) {
@@ -384,6 +403,13 @@ func TestShellProfiles(t *testing.T) {
 	writeTestFile(t, bashrc, shellBlock(".bashrc"))
 	if items, pending := shellEntries(home); len(items) != 1 || pending {
 		t.Error("only the login file still needs the line", items, pending)
+	}
+	// An edited line may no longer work, so don't call it done.
+	for _, name := range []string{".bashrc", ".bash_login"} {
+		writeTestFile(t, filepath.Join(home, name), strings.Replace(shellBlock(name), ".local", ".old", 1))
+	}
+	if items, pending := shellEntries(home); items != nil || pending {
+		t.Error("trusted an edited PATH line", items, pending)
 	}
 	if err := os.Remove(bashrc); err != nil {
 		t.Fatal(err)

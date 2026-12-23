@@ -112,40 +112,8 @@ func (s *setupScreen) load() error {
 		return err
 	}
 	s.binary = tilde(home, install.target)
-	state, err := readState()
-	if err != nil {
+	if s.rows, err = planAgents(home); err != nil {
 		return err
-	}
-	for _, name := range detectedClients(home) {
-		flags := setupFlags{clients: []string{name}, scope: "user"}
-		items, _, err := targets("init", flags, state)
-		if err != nil {
-			return err
-		}
-		row := setupRow{client: name, label: clientLabels[name], note: "skill", on: true}
-		for _, item := range items {
-			row.files = append(row.files, clean(tilde(home, item.Path)))
-			if item.Kind == "rule" {
-				row.note = "skill + routing note"
-			}
-		}
-		// Each agent is planned alone here so one unusual file can't hide the
-		// others. The selection is planned again as a whole before writing.
-		changes, err := prepare(maps.Clone(state), items, false)
-		if err != nil {
-			row.on, row.blocked, row.note = false, true, "needs a look first"
-			row.files = []string{strings.ReplaceAll(clean(err.Error()), home, "~")}
-		} else if len(changes) == 0 {
-			row.note = "already set up"
-		}
-		for _, ch := range changes {
-			if ch.Kind == "rule" {
-				row.rules++
-			} else {
-				row.skills++
-			}
-		}
-		s.rows = append(s.rows, row)
 	}
 	shell, pending := shellEntries(home)
 	s.pendingShell = pending
@@ -162,6 +130,45 @@ func (s *setupScreen) load() error {
 		s.rows = append(s.rows, row)
 	}
 	return nil
+}
+
+// planAgents plans each detected agent alone, so one unusual file can't hide or
+// stop the others. The selection is planned again as a whole before writing.
+func planAgents(home string) (rows []setupRow, err error) {
+	state, err := readState()
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range detectedClients(home) {
+		flags := setupFlags{clients: []string{name}, scope: "user"}
+		items, _, err := targets("init", flags, state)
+		if err != nil {
+			return nil, err
+		}
+		row := setupRow{client: name, label: clientLabels[name], note: "skill", on: true}
+		for _, item := range items {
+			row.files = append(row.files, clean(tilde(home, item.Path)))
+			if item.Kind == "rule" {
+				row.note = "skill + routing note"
+			}
+		}
+		changes, err := prepare(maps.Clone(state), items, false)
+		if err != nil {
+			row.on, row.blocked, row.note = false, true, "needs a look first"
+			row.files = []string{strings.ReplaceAll(clean(err.Error()), home, "~")}
+		} else if len(changes) == 0 {
+			row.note = "already set up"
+		}
+		for _, ch := range changes {
+			if ch.Kind == "rule" {
+				row.rules++
+			} else {
+				row.skills++
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
 }
 
 func (s *setupScreen) enter(stage setupStage) {
