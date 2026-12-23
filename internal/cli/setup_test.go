@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ func textFile(t *testing.T, p string) string {
 func TestInstallIdempotentAndUndo(t *testing.T) {
 	home := isolate(t)
 	a := testApp(t, nil)
-	all := "codex,claude-code,opencode,pi,gemini,hermes,copilot,windsurf,cursor,openclaw"
+	all := "codex,claude-code,opencode,pi,gemini,hermes,copilot,windsurf,cursor,openclaw,goose,cline"
 	rule := filepath.Join(home, ".codex", "AGENTS.md")
 	writeTestFile(t, rule, "# Personal\n")
 	invoke(t, a, 0, "setup", "--client", all, "--dry-run")
@@ -57,7 +58,7 @@ func TestInstallIdempotentAndUndo(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(state) != 22 {
+	if len(state) != 26 { // Codex and Goose share one skill.
 		t.Fatalf("got %d managed entries", len(state))
 	}
 	for _, entry := range state {
@@ -522,6 +523,100 @@ func TestSharedProjectInstructions(t *testing.T) {
 	invoke(t, a, 0, "setup", "--scope", "project", "--client", "hermes", "--yes")
 	if !strings.Contains(textFile(t, hermes), routingRule) || textFile(t, rule) != "Keep this file." {
 		t.Fatal("ignored client-specific instructions")
+	}
+}
+
+func TestGooseAndCodexShareOneSkill(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
+	skill := filepath.Join(home, ".agents", "skills", "context-web", "SKILL.md")
+	both := []string{"setup", "--client", "codex,goose", "--yes", "--json"}
+	// Goose joins a skill that setup already installed for Codex.
+	invoke(t, a, 0, "setup", "--client", "codex", "--yes")
+	invoke(t, a, 0, both...)
+	if out, _ := invoke(t, a, 0, both...); decode(t, out)["changed"] != float64(0) {
+		t.Fatal("setup was not idempotent", out)
+	}
+	for _, name := range []string{"codex", "goose"} {
+		if out, _ := invoke(t, a, 0, "setup", "status", "--client", name); !strings.Contains(out, name+"  skill  installed  "+skill) {
+			t.Fatal(out)
+		}
+	}
+	for _, order := range [][]string{{"codex", "goose"}, {"goose", "codex"}} {
+		invoke(t, a, 0, both...)
+		invoke(t, a, 0, "setup", "undo", "--client", order[0], "--yes")
+		if textFile(t, skill) != string(skills.Web) {
+			t.Fatalf("undoing %s removed the skill %s still uses", order[0], order[1])
+		}
+		if out, _ := invoke(t, a, 0, "setup", "status"); strings.Contains(out, order[0]) || !strings.Contains(out, order[1]+"  rule  installed") {
+			t.Fatal(out)
+		}
+		invoke(t, a, 0, "setup", "undo", "--client", order[1], "--yes")
+		if exists(skill) {
+			t.Fatal("left the skill behind after its last agent")
+		}
+	}
+}
+
+func TestGooseAndClineLocations(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
+	bin, config, project := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("PATH", bin)
+	t.Setenv("PATHEXT", ".EXE")
+	t.Chdir(project)
+	for _, name := range []string{"goose", "goose.exe"} {
+		writeTestFile(t, filepath.Join(bin, name), "")
+		if err := os.Chmod(filepath.Join(bin, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if found := detectedClients(home); len(found) != 0 {
+		t.Fatal("the goose migration tool is not an agent", found)
+	}
+	goose := filepath.Join(home, "goose") // isolate points XDG_CONFIG_HOME at home.
+	if runtime.GOOS == "windows" {
+		goose = filepath.Join(home, "Block", "goose", "config")
+	}
+	for _, dir := range []string{goose, filepath.Join(home, ".cline", "data")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if found := detectedClients(home); !slices.Equal(found, []string{"goose", "cline"}) {
+		t.Fatal(found)
+	}
+	hints := filepath.Join(goose, ".goosehints")
+	writeTestFile(t, hints, "My hints")
+	invoke(t, a, 0, "setup", "--all", "--yes")
+	invoke(t, a, 0, "setup", "mcp", "--client", "cline", "--anonymous", "--yes")
+	cline := filepath.Join(home, ".cline")
+	if !strings.HasPrefix(textFile(t, hints), "My hints\n<!-- context-dev:start -->") ||
+		!strings.Contains(textFile(t, filepath.Join(cline, "rules", "context-web.md")), routingRule) ||
+		!exists(filepath.Join(cline, "skills", "context-web", "SKILL.md")) ||
+		!strings.Contains(textFile(t, filepath.Join(cline, "data", "settings", "cline_mcp_settings.json")), `"mcpServers"`) {
+		t.Fatal("missing agent files")
+	}
+	invoke(t, a, 0, "setup", "undo", "--yes")
+	if textFile(t, hints) != "My hints" || exists(filepath.Join(cline, "rules", "context-web.md")) {
+		t.Fatal("undo did not restore the agent files")
+	}
+
+	t.Setenv("GOOSE_PATH_ROOT", filepath.Join(config, "goose"))
+	t.Setenv("CLINE_DIR", filepath.Join(config, "cline"))
+	t.Setenv("CLINE_DATA_DIR", filepath.Join(config, "data"))
+	invoke(t, a, 0, "setup", "--client", "goose,cline", "--yes")
+	invoke(t, a, 0, "setup", "mcp", "--client", "cline", "--anonymous", "--yes")
+	for _, rel := range []string{"goose/config/.goosehints", "cline/rules/context-web.md", "cline/skills/context-web/SKILL.md", "data/settings/cline_mcp_settings.json"} {
+		if !exists(filepath.Join(config, rel)) {
+			t.Errorf("agent will not find %s", rel)
+		}
+	}
+	invoke(t, a, 0, "setup", "--client", "goose,cline", "--scope", "project", "--yes")
+	if strings.Count(textFile(t, filepath.Join(project, "AGENTS.md")), routingRule) != 1 ||
+		!exists(filepath.Join(project, ".agents", "skills", "context-web", "SKILL.md")) ||
+		!exists(filepath.Join(project, ".cline", "skills", "context-web", "SKILL.md")) {
+		t.Fatal("custom agent homes affected project files")
 	}
 }
 

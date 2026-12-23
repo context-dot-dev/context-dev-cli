@@ -323,7 +323,7 @@ func (a *application) uninstall() *cobra.Command {
 		if e != nil {
 			return e
 		}
-		targets, _, e := targets("undo", setupFlags{scope: "user"}, m)
+		targets, _, e := targets("uninstall", setupFlags{scope: "user"}, m)
 		if e != nil {
 			return e
 		}
@@ -332,6 +332,11 @@ func (a *application) uninstall() *cobra.Command {
 			return e
 		}
 		msg := fmt.Sprintf("Remove %s and undo %d personal integration changes", p.target, len(changes))
+		for _, ch := range changes {
+			if ch.Kind == "path" {
+				msg += " (including the PATH line in " + ch.Path + ", which other tools in " + filepath.Dir(p.target) + " may use)"
+			}
+		}
 		if purge {
 			msg += " and revoke all saved OAuth sessions"
 		}
