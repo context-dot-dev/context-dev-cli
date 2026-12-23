@@ -440,7 +440,7 @@ Choose your shell to see how to enable tab completion.
 | PowerShell | `context-dev completion powershell --help` |
 
 - Run `context-dev update --check` to check for a release and `context-dev update` to install it. Afterward, review `context-dev setup refresh --dry-run` before running `context-dev setup refresh`.
-- Undo project settings from each project with `context-dev setup undo --scope project`. Then run `context-dev uninstall` to remove the managed binary, personal integrations and any `PATH` line that setup added. Saved logins remain unless you add `--purge`.
+- Undo project settings from each project with `context-dev setup undo --scope project`. Then run `context-dev uninstall` to remove the managed binary, personal integrations and any `PATH` line that setup added. If your shell profile was linked or edited since setup, uninstall leaves it alone and tells you which lines to remove. Saved logins remain unless you add `--purge`.
 - If you installed through another package manager, use it to update or uninstall.
 
 </details>

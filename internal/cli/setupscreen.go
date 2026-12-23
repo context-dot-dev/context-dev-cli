@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -35,7 +36,7 @@ type setupRow struct {
 	files         []string // What d shows.
 	skills, rules int      // Files this row still has to change.
 	blocked, on   bool
-	shell         *entry
+	shell         []entry
 }
 
 type setupStage int
@@ -56,12 +57,13 @@ type setupScreen struct {
 	files           bool // List every file under its row.
 	pendingShell    bool
 	search, signIn  bool
-	cursor          int
+	cursor, top     int // The selected row and the first visible line.
 	frame           int
 	armed           int // Keys pressed before this frame are ignored.
 	rest            int // Motion stops here until the next key.
 	settled         bool
-	drawn, cols     int
+	drawn           int // Size of the last frame and its window.
+	cols, height    int
 }
 
 func dim(s string) string  { return styleDim + s + styleReset }
@@ -84,18 +86,17 @@ func tilde(home, path string) string {
 
 // newSetupScreen returns nil when setup should use plain prompts.
 func (a *application) newSetupScreen() (*setupScreen, error) {
-	d := a.openDisplay()
+	d := a.findDisplay()
 	if d == nil {
 		return nil, nil
 	}
 	s := &setupScreen{display: d, version: a.version}
 	if err := s.load(); err != nil {
-		d.close()
 		return nil, err
 	}
 	s.enter(stagePick)
-	if cols, rows := d.size(); cols < 52 || rows <= len(s.panel()) {
-		d.close()
+	// Decide before opening. Plain prompts need the input untouched.
+	if cols, rows := d.size(); cols < 52 || rows <= pickFrame+max(1, len(s.rows)) || d.open() != nil {
 		return nil, nil
 	}
 	return s, nil
@@ -123,7 +124,7 @@ func (s *setupScreen) load() error {
 		}
 		row := setupRow{client: name, label: clientLabels[name], note: "skill", on: true}
 		for _, item := range items {
-			row.files = append(row.files, tilde(home, item.Path))
+			row.files = append(row.files, clean(tilde(home, item.Path)))
 			if item.Kind == "rule" {
 				row.note = "skill + routing note"
 			}
@@ -146,10 +147,19 @@ func (s *setupScreen) load() error {
 		}
 		s.rows = append(s.rows, row)
 	}
-	shell, pending := shellEntry(home)
+	shell, pending := shellEntries(home)
 	s.pendingShell = pending
-	if shell != nil {
-		s.rows = append(s.rows, setupRow{label: "Add context-dev to PATH", note: tilde(home, shell.Path), files: []string{shellLine(shell.Path)}, on: true, shell: shell})
+	if len(shell) > 0 {
+		row := setupRow{label: "Add context-dev to PATH", on: true, shell: shell}
+		for _, item := range shell {
+			row.files = append(row.files, clean(tilde(home, item.Path)))
+		}
+		row.note = row.files[0]
+		if len(shell) > 1 {
+			row.note = count(len(shell), "shell profile")
+		}
+		row.files = append(row.files, shellLine(shell[0].Path))
+		s.rows = append(s.rows, row)
 	}
 	return nil
 }
@@ -180,7 +190,7 @@ func (s *setupScreen) agents() []string {
 	return names
 }
 
-func (s *setupScreen) shell() *entry {
+func (s *setupScreen) shell() []entry {
 	for _, r := range s.rows {
 		if r.on && r.shell != nil {
 			return r.shell
@@ -209,7 +219,101 @@ func (s *setupScreen) summary() string {
 	return "Adds a skill to " + count(skills, "agent") + ", a note to " + count(rules, "config") + "."
 }
 
-func (s *setupScreen) panel() []string {
+// pickFrame counts the fixed lines around the rows while picking.
+const pickFrame = 10
+
+// list draws the rows. spans holds the first and past-the-end line of each one.
+func (s *setupScreen) list(width int) (lines []string, spans [][2]int) {
+	picking := s.stage == stagePick
+	detail := func(indent, text string) {
+		for _, line := range wrap(text, width-len(indent)) {
+			lines = append(lines, indent+dim(line))
+		}
+	}
+	if s.files && picking {
+		detail("    ", "CLI  "+s.binary)
+	}
+	for i, r := range s.rows {
+		if !picking && !r.on {
+			continue
+		}
+		start := len(lines)
+		if i == 0 {
+			start = 0 // The CLI path belongs to the first row.
+		}
+		pointer, mark, label, note := "  ", dim("◻"), r.label, dim(r.note)
+		switch {
+		case s.stage == stageDone:
+			mark = styleGreen + "✓" + styleReset
+		case s.stage == stageWork:
+			mark = blue("▒")
+		case r.on:
+			mark = blue("◼")
+		}
+		if r.blocked && picking {
+			note = styleAmber + r.note + styleReset
+		}
+		pad := strings.Repeat(" ", max(1, 24-len(label)))
+		if picking && i == s.cursor {
+			pointer, label = blue("❯ "), bold(label)
+		}
+		lines = append(lines, pointer+mark+" "+label+pad+note)
+		if picking && (s.files || r.blocked && i == s.cursor) {
+			for _, file := range r.files {
+				detail("      ", file)
+			}
+		}
+		spans = append(spans, [2]int{start, len(lines)})
+	}
+	return lines, spans
+}
+
+// layout splits the window between the logo and the panel.
+func layout(cols, height int) (width, room int) {
+	width = cols - 3
+	if cols >= 80 {
+		width -= logoWidth + 1
+	}
+	return width, max(1, height-1-pickFrame)
+}
+
+// move selects the next row. A row taller than the window scrolls line by line
+// first, so every file can be read before approving.
+func (s *setupScreen) move(step int) {
+	width, room := layout(s.size())
+	_, spans := s.list(width)
+	if len(spans) == 0 {
+		return
+	}
+	row := spans[s.cursor]
+	switch {
+	case step > 0 && row[1] > s.top+room:
+		s.top++
+	case step < 0 && row[0] < s.top:
+		s.top--
+	default:
+		s.cursor = (s.cursor + step + len(spans)) % len(spans)
+		s.reveal(step)
+	}
+}
+
+// reveal scrolls the selected row into view, starting from the side it was
+// entered from.
+func (s *setupScreen) reveal(step int) {
+	width, room := layout(s.size())
+	lines, spans := s.list(width)
+	if len(spans) > 0 {
+		row := spans[s.cursor]
+		if row[0] < s.top || row[1] > s.top+room {
+			if s.top = min(row[0], row[1]-room); step < 0 {
+				s.top = max(row[0], row[1]-room)
+			}
+		}
+	}
+	s.top = max(0, min(s.top, len(lines)-room))
+}
+
+func (s *setupScreen) panel(width, room int) []string {
 	lines := []string{"", bold("Context.dev CLI") + dim("  "+s.version), dim("Search, read and monitor the web"), ""}
 	switch s.stage {
 	case stagePick:
@@ -223,37 +327,13 @@ func (s *setupScreen) panel() []string {
 	case stageDone:
 		lines = append(lines, styleGreen+"✓ "+styleReset+bold("Ready"))
 	}
-	if s.files && s.stage == stagePick {
-		lines = append(lines, "    "+dim("CLI  "+s.binary))
+	rows, _ := s.list(width)
+	more := ""
+	if hidden := len(rows) - room; hidden > 0 && s.stage == stagePick {
+		top := min(s.top, hidden)
+		rows, more = rows[top:top+room], dim("    ↑↓ for "+count(hidden, "more line"))
 	}
-	for i, r := range s.rows {
-		if s.stage != stagePick && !r.on {
-			continue
-		}
-		pointer, mark, label, note := "  ", dim("◻"), r.label, dim(r.note)
-		switch {
-		case s.stage == stageDone:
-			mark = styleGreen + "✓" + styleReset
-		case s.stage == stageWork:
-			mark = blue("▒")
-		case r.on:
-			mark = blue("◼")
-		}
-		if r.blocked && s.stage == stagePick {
-			note = styleAmber + r.note + styleReset
-		}
-		pad := strings.Repeat(" ", max(1, 24-len(label)))
-		if s.stage == stagePick && i == s.cursor {
-			pointer, label = blue("❯ "), bold(label)
-		}
-		lines = append(lines, pointer+mark+" "+label+pad+note)
-		if s.stage == stagePick && (s.files || r.blocked && i == s.cursor) {
-			for _, file := range r.files {
-				lines = append(lines, "      "+dim(file))
-			}
-		}
-	}
-	lines = append(lines, "")
+	lines = append(append(lines, rows...), more)
 	hint := func(pairs ...string) string {
 		var parts []string
 		for i := 0; i < len(pairs); i += 2 {
@@ -274,7 +354,7 @@ func (s *setupScreen) panel() []string {
 		} else {
 			lines = append(lines, "Try it from your terminal:", blue(`context-dev search "`+sampleQuery+`"`))
 		}
-		if s.pendingShell || s.shell() != nil {
+		if s.pendingShell || len(s.shell()) > 0 {
 			lines = append(lines, dim("Open a new terminal to use context-dev there."))
 		}
 		var keys []string
@@ -292,7 +372,7 @@ func (s *setupScreen) panel() []string {
 }
 
 func (s *setupScreen) render(cols, height int) []string {
-	lines := s.panel()
+	lines := s.panel(layout(cols, height))
 	colors := logo256
 	if s.full {
 		colors = logoTrueColor
@@ -332,6 +412,9 @@ func (s *setupScreen) draw() {
 	if cols < 20 || height < 4 {
 		return
 	}
+	if s.stage == stagePick && (cols != s.cols || height != s.height) {
+		s.reveal(1)
+	}
 	var b strings.Builder
 	b.WriteString("\x1b[?2026h") // Show the frame at once where supported.
 	if s.drawn > 0 && cols >= s.cols {
@@ -342,7 +425,7 @@ func (s *setupScreen) draw() {
 		b.WriteString("\r" + line + "\x1b[K\r\n")
 	}
 	b.WriteString("\x1b[J\x1b[?2026l")
-	s.drawn, s.cols = len(lines), cols
+	s.drawn, s.cols, s.height = len(lines), cols, height
 	_, _ = io.WriteString(s.out, b.String())
 }
 
@@ -373,6 +456,35 @@ func (s *setupScreen) next(ctx context.Context) (string, error) {
 	}
 }
 
+// watch cancels the returned context on Ctrl-C while no page is reading keys.
+// Raw mode delivers it as a key instead of a signal. Other keys are dropped.
+// After stop returns, keys go to the next page again.
+func (s *setupScreen) watch(ctx context.Context) (work context.Context, stop func()) {
+	work, cancel := context.WithCancel(ctx)
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-quit:
+				return
+			case key, ok := <-s.keys:
+				if key == "\x03" {
+					cancel()
+				}
+				if !ok || key == "\x03" {
+					return
+				}
+			}
+		}
+	}()
+	return work, sync.OnceFunc(func() {
+		close(quit)
+		<-done
+		cancel()
+	})
+}
+
 func (s *setupScreen) pick(ctx context.Context) (bool, error) {
 	for {
 		key, err := s.next(ctx)
@@ -382,19 +494,18 @@ func (s *setupScreen) pick(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if n := len(s.rows); n > 0 {
-			switch key {
-			case "\x1b[A", "\x1bOA", "k":
-				s.cursor = (s.cursor + n - 1) % n
-			case "\x1b[B", "\x1bOB", "j":
-				s.cursor = (s.cursor + 1) % n
-			case " ":
+		switch key {
+		case "\x1b[A", "\x1bOA", "k":
+			s.move(-1)
+		case "\x1b[B", "\x1bOB", "j":
+			s.move(1)
+		case " ":
+			if len(s.rows) > 0 {
 				s.rows[s.cursor].on = !s.rows[s.cursor].on
 			}
-		}
-		switch key {
 		case "d":
 			s.files = !s.files
+			s.reveal(1)
 		case "q", "\x1b":
 			s.settle()
 			return false, nil
@@ -446,7 +557,7 @@ func (a *application) finishSetup(ctx context.Context, s *setupScreen, install *
 		return err
 	}
 	fmt.Fprintln(a.stderr)
-	if s.shell() == nil && !s.pendingShell && !onPath() {
+	if len(s.shell()) == 0 && !s.pendingShell && !onPath() {
 		fmt.Fprintln(a.stderr, install.pathHelp())
 	}
 	if legacy {

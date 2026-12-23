@@ -9,32 +9,33 @@ import (
 	"strings"
 )
 
-// shellEntry describes the profile line that puts the CLI on PATH for new
-// terminals. It returns nil when PATH already works or the profile isn't one
-// we can edit safely, including a symlink into a dotfiles repository.
-// pending reports a line from an earlier setup that this terminal hasn't loaded.
-func shellEntry(home string) (item *entry, pending bool) {
+// shellEntries describes the profile lines that put the CLI on PATH for every
+// new terminal. It returns none when PATH already works or when any profile the
+// shell needs can't be edited safely, such as a symlink into a dotfiles
+// repository. A partial edit would only work in some terminals.
+// pending reports lines from an earlier setup that this terminal hasn't loaded.
+func shellEntries(home string) (items []entry, pending bool) {
 	target, err := nativePath()
 	if err != nil || slices.Contains(filepath.SplitList(os.Getenv("PATH")), filepath.Dir(target)) {
 		return nil, false
 	}
-	profile := shellProfile(home)
-	if profile == "" {
-		return nil, false
+	for _, profile := range shellProfiles(home) {
+		b, _, _, err := inspectFile(profile)
+		if err != nil {
+			return nil, false
+		}
+		if bytes.Contains(b, []byte(shellMarker)) {
+			pending = true
+			continue
+		}
+		items = append(items, entry{Client: "shell", Kind: "path", Path: profile, Scope: "user"})
 	}
-	b, _, _, err := inspectFile(profile)
-	if err != nil {
-		return nil, false
-	}
-	if bytes.Contains(b, []byte(shellMarker)) {
-		return nil, true
-	}
-	return &entry{Client: "shell", Kind: "path", Path: profile, Scope: "user"}, false
+	return items, pending && len(items) == 0
 }
 
-func shellProfile(home string) string {
+func shellProfiles(home string) []string {
 	if runtime.GOOS == "windows" {
-		return ""
+		return nil
 	}
 	dir := func(env, fallback string) string {
 		if value := os.Getenv(env); filepath.IsAbs(value) {
@@ -44,22 +45,22 @@ func shellProfile(home string) string {
 	}
 	switch filepath.Base(os.Getenv("SHELL")) {
 	case "zsh":
-		return filepath.Join(dir("ZDOTDIR", home), ".zshrc")
+		return []string{filepath.Join(dir("ZDOTDIR", home), ".zshrc")}
 	case "fish":
-		return filepath.Join(dir("XDG_CONFIG_HOME", filepath.Join(home, ".config")), "fish", "config.fish")
+		return []string{filepath.Join(dir("XDG_CONFIG_HOME", filepath.Join(home, ".config")), "fish", "config.fish")}
 	case "bash":
-		if runtime.GOOS != "darwin" {
-			return filepath.Join(home, ".bashrc")
-		}
-		// macOS terminals start login shells, which read the first of these.
+		// Login shells, such as SSH and macOS terminals, read only the first of
+		// these that exists. Other interactive shells read only .bashrc.
+		login := ".bash_profile"
 		for _, name := range []string{".bash_profile", ".bash_login", ".profile"} {
-			if exists(filepath.Join(home, name)) {
-				return filepath.Join(home, name)
+			if _, err := os.Lstat(filepath.Join(home, name)); err == nil {
+				login = name
+				break
 			}
 		}
-		return filepath.Join(home, ".bash_profile")
+		return []string{filepath.Join(home, ".bashrc"), filepath.Join(home, login)}
 	}
-	return ""
+	return nil
 }
 
 const shellMarker = "# context-dev:"

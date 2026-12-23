@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -67,6 +70,7 @@ func driveAt(t *testing.T, a *application, cols int, tick time.Duration, keys ..
 			}
 		}()
 		return &display{out: screen, keys: ch, tick: tick, size: func() (int, int) { return cols, 40 },
+			open:  func() error { _, _ = io.WriteString(screen, "[opened]"); return nil },
 			close: func() { _, _ = io.WriteString(screen, "[closed]") }}
 	}
 	return screen
@@ -138,6 +142,14 @@ func TestSetupScreenSelectionAndFreeSearch(t *testing.T) {
 	home, profile := setupHome(t)
 	t.Setenv("CONTEXT_DEV_API_KEY", "never-send")
 	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		// Setup is done here, so other commands must be able to run.
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if release, err := lock(ctx, "setup"); err != nil {
+			t.Error("the last page still holds the setup lock", err)
+		} else {
+			release()
+		}
 		if r.URL.Path != "/v1/search" || r.Header.Get("Authorization") != "" || r.Header.Get("X-API-Key") != "" {
 			t.Error("the sample must be one anonymous search", r.URL.Path)
 		}
@@ -233,13 +245,110 @@ func TestSetupScreenFitsTheTerminal(t *testing.T) {
 				}
 			}
 		}
-		if hint := s.panel()[len(s.panel())-1]; !strings.Contains(escapes.ReplaceAllString(clip("  "+hint, cols-1), ""), "finish") {
+		if lines := s.render(cols, 40); !strings.Contains(escapes.ReplaceAllString(strings.Join(lines, ""), ""), "q finish") {
 			t.Fatal("key hints cut off at", cols)
 		}
 	}
-	drive(t, a, 40)
-	if s, err := a.newSetupScreen(); s != nil || err != nil {
-		t.Fatal("a tiny terminal should use plain prompts")
+	// Opening the display would steal the first answer from plain prompts.
+	screen := drive(t, a, 40)
+	a.in = strings.NewReader("\n\n")
+	invoke(t, a, 0, "init", "--offline")
+	target, _ := nativePath()
+	if screen.all != "" || !exists(target) {
+		t.Fatalf("a tiny terminal should use plain prompts, got %q", screen.all)
+	}
+}
+
+// Enter approves every listed file, so each one must be readable in any window.
+func TestSetupScreenPreviewReachesEveryFile(t *testing.T) {
+	home, _ := setupHome(t)
+	codex := filepath.Join(home, strings.Repeat("a long folder name ", 12), "codex")
+	t.Setenv("CODEX_HOME", codex)
+	for _, dir := range []string{codex, filepath.Join(home, ".cursor"), filepath.Join(home, ".cline")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := testApp(t, nil)
+	for _, cols := range []int{52, 80, 120} {
+		for _, height := range []int{17, 24, 60} {
+			drive(t, a, cols)
+			s, err := a.newSetupScreen()
+			if err != nil || s == nil {
+				t.Fatal(cols, height, err)
+			}
+			s.size = func() (int, int) { return cols, height }
+			s.frame = s.armed
+			s.files = true
+			s.reveal(1)
+			width, _ := layout(cols, height)
+			for _, step := range []int{1, -1} {
+				seen, rows := map[string]bool{}, map[int]bool{}
+				for range 100 {
+					rows[s.cursor] = true
+					frame := s.render(cols, height)
+					text := escapes.ReplaceAllString(strings.Join(frame, "\n"), "")
+					if len(frame) >= height || !strings.Contains(text, "enter install") || !strings.Contains(text, "Set up the agents") {
+						t.Fatalf("%dx%d lost its title or keys\n%s", cols, height, text)
+					}
+					if !strings.Contains(text, "❯") && step > 0 && s.top == 0 {
+						t.Fatalf("%dx%d hides the selected row\n%s", cols, height, text)
+					}
+					for _, line := range strings.Split(text, "\n") {
+						// Drop the logo column.
+						if r := []rune(line); cols >= 80 && len(r) > logoWidth {
+							line = string(r[logoWidth+3:])
+						}
+						seen[strings.TrimSpace(line)] = true
+					}
+					s.move(step)
+				}
+				if len(rows) != len(s.rows) {
+					t.Fatalf("%dx%d reached %d of %d rows", cols, height, len(rows), len(s.rows))
+				}
+				for _, row := range s.rows {
+					for _, file := range row.files {
+						for _, part := range wrap(file, width-6) {
+							if !seen[strings.TrimSpace(part)] {
+								t.Errorf("%dx%d step %d never shows %q", cols, height, step, part)
+							}
+						}
+					}
+				}
+				if !seen["CLI  "+s.binary] {
+					t.Errorf("%dx%d never shows the CLI path", cols, height)
+				}
+			}
+		}
+	}
+}
+
+func TestSetupScreenStopsOnInterrupt(t *testing.T) {
+	home, profile := setupHome(t)
+	a := testApp(t, nil)
+	release, err := lock(t.Context(), "setup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Raw mode turns Ctrl-C into a key, here while another command holds the lock.
+	drive(t, a, 100, press{"enter install", "\r"}, press{"Setting up", "\x03"})
+	_, stderr := invoke(t, a, 130, "init")
+	release()
+	target, _ := nativePath()
+	if exists(target) || textFile(t, profile) != "alias ll='ls -l'" || textFile(t, filepath.Join(home, ".codex", "AGENTS.md")) != "Original" ||
+		!strings.Contains(stderr, "No changes applied") {
+		t.Fatal("setup continued after Ctrl-C", stderr)
+	}
+
+	keys := make(chan string)
+	s := &setupScreen{display: &display{keys: keys}}
+	work, stop := s.watch(t.Context())
+	keys <- "x"
+	stop()
+	stop()
+	go func() { keys <- "q" }()
+	if key := <-s.keys; key != "q" || work.Err() == nil {
+		t.Fatal("the next page lost a key", key)
 	}
 }
 
@@ -250,27 +359,50 @@ func TestShellProfiles(t *testing.T) {
 	home := isolate(t)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("ZDOTDIR", "")
-	bash := ".bashrc"
-	if runtime.GOOS == "darwin" {
-		bash = ".bash_profile"
-	}
-	for shell, want := range map[string]string{"/bin/zsh": ".zshrc", "/opt/homebrew/bin/fish": ".config/fish/config.fish", "/bin/bash": bash} {
+	check := func(shell string, want ...string) {
+		t.Helper()
 		t.Setenv("SHELL", shell)
-		if got := shellProfile(home); got != filepath.Join(home, want) {
+		for i := range want {
+			want[i] = filepath.Join(home, want[i])
+		}
+		if got := shellProfiles(home); !slices.Equal(got, want) {
 			t.Error(shell, got)
 		}
+	}
+	check("/bin/zsh", ".zshrc")
+	check("/opt/homebrew/bin/fish", ".config/fish/config.fish")
+	// Login and other interactive shells read different files. A new
+	// .bash_profile would hide an existing .profile.
+	check("/bin/bash", ".bashrc", ".bash_profile")
+	writeTestFile(t, filepath.Join(home, ".profile"), "")
+	check("/bin/bash", ".bashrc", ".profile")
+	writeTestFile(t, filepath.Join(home, ".bash_login"), "")
+	check("/bin/bash", ".bashrc", ".bash_login")
+	bashrc := filepath.Join(home, ".bashrc")
+	writeTestFile(t, bashrc, shellBlock(".bashrc"))
+	if items, pending := shellEntries(home); len(items) != 1 || pending {
+		t.Error("only the login file still needs the line", items, pending)
+	}
+	if err := os.Remove(bashrc); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(home, ".profile"), bashrc); err != nil {
+		t.Fatal(err)
+	}
+	if items, _ := shellEntries(home); items != nil {
+		t.Error("offered an edit that only works in some terminals", items)
 	}
 	if !strings.Contains(shellBlock("config.fish"), "set -gx PATH") {
 		t.Error("fish needs its own syntax")
 	}
 	t.Setenv("SHELL", "/bin/csh")
-	if item, pending := shellEntry(home); item != nil || pending {
+	if items, pending := shellEntries(home); items != nil || pending {
 		t.Error("guessed a profile for an unknown shell")
 	}
 	t.Setenv("SHELL", "/bin/zsh")
 	target, _ := nativePath()
 	t.Setenv("PATH", filepath.Dir(target))
-	if item, _ := shellEntry(home); item != nil {
+	if items, _ := shellEntries(home); items != nil {
 		t.Error("PATH already works")
 	}
 	// Someone who deletes our line can still uninstall, or add it back.
@@ -280,6 +412,71 @@ func TestShellProfiles(t *testing.T) {
 	}
 	if b, err := edit(&item, []byte("mine\n"), false, true); err != nil || string(b) != "mine\n"+shellBlock(".zshrc") {
 		t.Error("adding the line again", string(b), err)
+	}
+}
+
+func TestBashFindsTheCommandInEveryShell(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs bash")
+	}
+	home, _ := setupHome(t)
+	t.Setenv("SHELL", bash)
+	a := testApp(t, nil)
+	drive(t, a, 100, press{"enter install", "\r"}, press{"enter try a free search", "q"})
+	invoke(t, a, 0, "init")
+	target, _ := nativePath()
+	for _, flag := range []string{"-ic", "-lc"} {
+		c := exec.Command(bash, flag, "command -v context-dev")
+		c.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		if out, err := c.Output(); err != nil || strings.TrimSpace(string(out)) != target {
+			t.Errorf("bash %s found %q %v", flag, out, err)
+		}
+	}
+	a.testDisplay = nil
+	invoke(t, a, 0, "uninstall", "--yes")
+	if exists(filepath.Join(home, ".bashrc")) || exists(filepath.Join(home, ".bash_profile")) {
+		t.Error("uninstall left profiles that setup created")
+	}
+}
+
+func TestUninstallSurvivesAChangedProfile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("setup does not edit profiles")
+	}
+	for name, change := range map[string]func(t *testing.T, profile string){
+		"linked": func(t *testing.T, profile string) {
+			if err := errors.Join(os.Rename(profile, profile+".real"), os.Symlink(profile+".real", profile)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"edited": func(t *testing.T, profile string) {
+			writeTestFile(t, profile, strings.Replace(textFile(t, profile), "$HOME", "/home/me", 1))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, profile := setupHome(t)
+			a := testApp(t, nil)
+			drive(t, a, 100, press{"enter install", "\r"}, press{"enter try a free search", "q"})
+			invoke(t, a, 0, "init")
+			a.testDisplay = nil
+			change(t, profile)
+			before := textFile(t, profile)
+			if out, _ := invoke(t, a, 0, "uninstall", "--dry-run"); !strings.Contains(out, "Left "+profile+" alone") {
+				t.Fatal("the plan should mention the manual step", out)
+			}
+			out, _ := invoke(t, a, 0, "uninstall", "--yes", "--json")
+			target, _ := nativePath()
+			if exists(target) || textFile(t, filepath.Join(home, ".codex", "AGENTS.md")) != "Original" || textFile(t, profile) != before {
+				t.Fatal("expected everything but the profile to be removed")
+			}
+			if !strings.Contains(out, "manual_cleanup") || !strings.Contains(out, ".zshrc") {
+				t.Fatal("JSON output should list the manual step", out)
+			}
+			if state, err := readState(); err != nil || len(state) != 0 {
+				t.Fatal(state, err)
+			}
+		})
 	}
 }
 

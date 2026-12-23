@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -304,6 +306,25 @@ func (a *application) update() *cobra.Command {
 	return c
 }
 
+// splitManualPaths sets aside PATH lines that uninstall can't remove safely, so
+// a profile that was linked or edited after setup never blocks the rest.
+func splitManualPaths(m manifest, items []entry) (rest []entry, manual []string) {
+	for _, item := range items {
+		if item.Kind == "path" {
+			if _, err := prepare(maps.Clone(m), []entry{item}, true); err != nil {
+				delete(m, item.key())
+				// Reading through a link is safe. Only writing isn't.
+				if b, err := os.ReadFile(item.Path); err != nil || bytes.Contains(b, []byte(shellMarker)) {
+					manual = append(manual, item.Path)
+				}
+				continue
+			}
+		}
+		rest = append(rest, item)
+	}
+	return rest, manual
+}
+
 func (a *application) uninstall() *cobra.Command {
 	var purge, yes bool
 	c := command("uninstall", "Remove this managed binary and undo personal agent setup", 0, 0, func(c *cobra.Command, _ []string) error {
@@ -327,21 +348,31 @@ func (a *application) uninstall() *cobra.Command {
 		if e != nil {
 			return e
 		}
+		targets, manual := splitManualPaths(m, targets)
 		changes, e := prepare(m, targets, true)
 		if e != nil {
 			return e
 		}
 		msg := fmt.Sprintf("Remove %s and undo %d personal integration changes", p.target, len(changes))
+		var profiles []string
 		for _, ch := range changes {
 			if ch.Kind == "path" {
-				msg += " (including the PATH line in " + ch.Path + ", which other tools in " + filepath.Dir(p.target) + " may use)"
+				profiles = append(profiles, ch.Path)
 			}
+		}
+		if len(profiles) > 0 {
+			msg += " (including the PATH line in " + strings.Join(profiles, " and ") + ", which other tools in " + filepath.Dir(p.target) + " may use)"
 		}
 		if purge {
 			msg += " and revoke all saved OAuth sessions"
 		}
+		result, note := object{"removed": true}, ""
+		if len(manual) > 0 {
+			note = "\nLeft " + strings.Join(manual, " and ") + " alone because it changed after setup. Remove the lines from " + shellMarker + "start to " + shellMarker + "end yourself."
+			result["manual_cleanup"] = manual
+		}
 		if a.opts.dryRun {
-			return a.report(object{"plan": msg}, msg)
+			return a.report(object{"plan": msg + note}, msg+note)
 		}
 		if !yes && !a.confirm(msg+"?") {
 			return invalid("Uninstall cancelled. Use --yes to confirm.")
@@ -363,7 +394,7 @@ func (a *application) uninstall() *cobra.Command {
 		if e = os.Remove(p.marker); e != nil {
 			return e
 		}
-		return a.report(object{"removed": true}, "Removed the managed CLI. Project rules are unchanged.")
+		return a.report(result, "Removed the managed CLI. Project rules are unchanged."+note)
 	})
 	c.Annotations = map[string]string{"preview": "yes"}
 	c.Flags().BoolVar(&purge, "purge", false, "Also revoke and remove all saved OAuth sessions")

@@ -355,9 +355,18 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 			flags.installOnly, flags.yes = true, true
 		}
 	}
+	work, stopWatching := ctx, func() {}
+	if screen != nil {
+		work, stopWatching = screen.watch(ctx)
+		defer stopWatching()
+	}
+	release := func() {}
 	if !a.opts.dryRun {
-		release, e := lock(ctx, "setup")
-		if e != nil {
+		var e error
+		if release, e = lock(work, "setup"); e != nil {
+			if work.Err() != nil {
+				return problem(130, "INTERRUPTED", "Operation interrupted. No changes applied.")
+			}
 			return e
 		}
 		defer release()
@@ -370,8 +379,8 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 	if e != nil {
 		return e
 	}
-	if screen != nil && screen.shell() != nil {
-		items = append(items, *screen.shell())
+	if screen != nil {
+		items = append(items, screen.shell()...)
 	}
 	if kind == "mcp" || flags.withMCP {
 		mode := ""
@@ -456,9 +465,15 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 			return fmt.Errorf("native tools unchanged. Verification failed: %w", e)
 		}
 	}
+	if work.Err() != nil {
+		return problem(130, "INTERRUPTED", "Operation interrupted. No changes applied.")
+	}
 	if install != nil {
 		if err := install.apply(); err != nil {
 			return err
+		}
+		if work.Err() != nil && len(changes) > 0 {
+			return problem(130, "INTERRUPTED", "Operation interrupted. The CLI is installed and your agent and shell files are unchanged.")
 		}
 	}
 	if len(changes) > 0 || kind == "undo" {
@@ -476,6 +491,11 @@ func (a *application) configure(ctx context.Context, kind string, flags setupFla
 		}
 	}
 	if screen != nil {
+		// Everything is in place, so Ctrl-C now only skips the offers.
+		flags.offline = flags.offline || work.Err() != nil
+		stopWatching()
+		// The last page can stay open. Don't block other commands meanwhile.
+		release()
 		return a.finishSetup(ctx, screen, install, flags)
 	}
 	report := object{"applied": true, "changed": len(changes), "plan": plan, "on_path": onPath()}
