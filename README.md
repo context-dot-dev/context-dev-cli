@@ -421,7 +421,7 @@ Diagnostics go to standard error. For machine-readable errors, check `error.retr
 
 ## Troubleshooting
 
-- **Command not found?** Open a new terminal first. Interactive setup can add the CLI to `PATH` for Zsh, Bash and Fish. It leaves symlinked profiles alone. To do it yourself on macOS or Linux, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile. On Windows, add `%USERPROFILE%\.local\bin` to your user PATH. Reopen your terminal and run `context-dev doctor`.
+- **Command not found?** Open a new terminal first. Interactive setup can add the CLI to `PATH` for Zsh, Bash and Fish. It leaves symlinked and read-only profiles alone. To do it yourself on macOS or Linux, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile. On Windows, add `%USERPROFILE%\.local\bin` to your user PATH. Reopen your terminal and run `context-dev doctor`.
 - **Rate limit during a live check or an older install?** Run `context-dev doctor` to check the local installation. Wait for the retry interval before running `context-dev doctor --live` again.
 - **Agent can't see the CLI?** Run `context-dev setup status` in the same environment and restart the client.
 - **Request timed out?** Check [service status](https://status.context.dev). A signed-in request may have used credits. Check `context-dev usage` or `context-dev logs` before retrying.
@@ -440,7 +440,7 @@ Choose your shell to see how to enable tab completion.
 | PowerShell | `context-dev completion powershell --help` |
 
 - Run `context-dev update --check` to check for a release and `context-dev update` to install it. Afterward, review `context-dev setup refresh --dry-run` before running `context-dev setup refresh`.
-- Undo project settings from each project with `context-dev setup undo --scope project`. Then run `context-dev uninstall` to remove the managed binary, personal integrations and any `PATH` line that setup added. If your shell profile was linked or edited since setup, uninstall leaves it alone and tells you which lines to remove. Saved logins remain unless you add `--purge`.
+- Undo project settings from each project with `context-dev setup undo --scope project`. Then run `context-dev uninstall` to remove the managed binary, personal integrations and any `PATH` line that setup added. If your shell profile was linked, edited or made read-only since setup, uninstall leaves it alone and tells you which lines to remove. Saved logins remain unless you add `--purge`.
 - If you installed through another package manager, use it to update or uninstall.
 
 </details>

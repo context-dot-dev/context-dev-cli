@@ -406,6 +406,10 @@ func prepare(m manifest, targets []entry, undo bool) ([]change, error) {
 			delete(m, item.key())
 			continue
 		}
+		// Find out now. A failed write would roll back every other change.
+		if item.Kind == "path" && !canReplace(item.Path) {
+			return nil, fmt.Errorf("%s is read-only", item.Path)
+		}
 		after, e := edit(&item, b, undo, owned && present)
 		if e != nil {
 			return nil, fmt.Errorf("%s: %w", item.Path, e)

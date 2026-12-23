@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -492,6 +493,67 @@ func TestPlainPromptsCanSkipPath(t *testing.T) {
 	out, _ := invoke(t, a, 0, "init", "--offline")
 	if !exists(target) || textFile(t, profile) != "alias ll='ls -l'" || !strings.Contains(out, "export PATH") || strings.Contains(out, "agent session") {
 		t.Fatal("expected only the CLI and manual PATH help", out)
+	}
+}
+
+// An optional PATH edit must never fail after the agents are set up.
+func TestSetupSkipsAReadOnlyProfile(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX permissions")
+	}
+	for _, name := range []string{"folder", "file", "missing"} {
+		for _, plain := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s plain=%t", name, plain), func(t *testing.T) {
+				home, _ := setupHome(t)
+				zsh := t.TempDir()
+				t.Setenv("ZDOTDIR", zsh)
+				profile, locked := filepath.Join(zsh, ".zshrc"), zsh
+				if name != "missing" {
+					writeTestFile(t, profile, "mine\n")
+				} else {
+					t.Setenv("ZDOTDIR", filepath.Join(zsh, "not", "there"))
+				}
+				if name == "file" {
+					locked = profile
+				}
+				lockAgain := func() {
+					if err := os.Chmod(locked, 0500); err != nil {
+						t.Fatal(err)
+					}
+				}
+				unlock := func() { _ = os.Chmod(locked, 0700) }
+				t.Cleanup(unlock)
+				lockAgain()
+				a := testApp(t, nil)
+				install := func() string {
+					a.interactive, a.in = true, strings.NewReader("\n\n\n")
+					if !plain {
+						drive(t, a, 100, press{"enter install", "\r"}, press{"enter try a free search", "q"})
+					}
+					out, stderr := invoke(t, a, 0, "init")
+					a.testDisplay = nil
+					return out + stderr
+				}
+				target, _ := nativePath()
+				if text := install(); !exists(target) || !strings.Contains(textFile(t, filepath.Join(home, ".codex", "AGENTS.md")), routingRule) ||
+					strings.Contains(text, "PATH in") || !strings.Contains(text, "export PATH=") {
+					t.Fatal("expected agents to work and manual PATH help", text)
+				}
+				if name == "missing" {
+					return
+				}
+				// The profile can also become read-only after setup.
+				unlock()
+				install()
+				if !strings.Contains(textFile(t, profile), shellMarker) {
+					t.Fatal("a writable profile should get the line")
+				}
+				lockAgain()
+				if out, _ := invoke(t, a, 0, "uninstall", "--yes"); exists(target) || !strings.Contains(out, "Left "+profile+" alone") {
+					t.Fatal(out)
+				}
+			})
+		}
 	}
 }
 
