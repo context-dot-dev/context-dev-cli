@@ -72,7 +72,7 @@ Use `--dry-run` to preview an action before confirming it. Use `--yes` only for 
 
 - The key is checked with one free usage request. A rejected key is never saved. If the check cannot finish, `env` saves the key and says so.
 - A file that Git tracks is refused. An unignored file is added to the closest `.gitignore` before the key is written. If another rule still exposes it, nothing is saved.
-- The rest of the file, its line endings and its permissions stay the same. New files are readable only by you.
+- The rest of the file and its line endings stay the same. On macOS and Linux the file becomes readable only by you, because it now holds a secret.
 - An existing key is kept unless you pass `--overwrite`, so agents can use `env --dry-run --json` to check for a key without reading the file.
 
 Only `parse` uploads a local file, and only the one named on the command line. It is not available over MCP.

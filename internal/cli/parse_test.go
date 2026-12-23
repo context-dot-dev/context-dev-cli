@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -65,6 +67,38 @@ func TestParsePreviewAndBudget(t *testing.T) {
 	_, err := invoke(t, a, 4, "parse", pdf, "--ocr", "--max-credits", "50")
 	if !strings.Contains(err, "UNBOUNDED_COST") || !strings.Contains(err, "--pages") {
 		t.Fatal(err)
+	}
+}
+
+type unreadable struct{ t *testing.T }
+
+func (r unreadable) Read([]byte) (int, error) {
+	r.t.Error("read the input of a refused request")
+	return 0, io.EOF
+}
+
+type endless struct{ started chan struct{} }
+
+func (r endless) Read([]byte) (int, error) {
+	close(r.started)
+	select {}
+}
+
+func TestParseChecksBeforeReading(t *testing.T) {
+	isolate(t)
+	a := testApp(t, nil)
+	a.in = unreadable{t}
+	invoke(t, a, 3, "parse", "-", "--type", "pdf")
+	invoke(t, a, 0, "parse", "-", "--type", "pdf", "--dry-run")
+	t.Setenv("CONTEXT_DEV_API_KEY", "fixture")
+	invoke(t, a, 4, "parse", "-", "--type", "pdf", "--ocr", "--max-credits", "50")
+	invoke(t, a, 2, "parse", "-", "--type", "pdf", "--params", `{"unknown":1}`)
+	ctx, cancel := context.WithCancel(t.Context())
+	started := make(chan struct{})
+	a.in, a.out, a.stderr = endless{started}, io.Discard, io.Discard
+	go func() { <-started; cancel() }()
+	if code := a.execute(ctx, []string{"parse", "-", "--type", "pdf"}); code != 130 {
+		t.Fatal("interrupt did not end the wait", code)
 	}
 }
 

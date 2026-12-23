@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ const (
 var (
 	// These characters need no quoting in any dotenv parser or shell.
 	apiKeyShape = regexp.MustCompile(`^[A-Za-z0-9_.-]{16,512}$`)
-	keyLine     = regexp.MustCompile(`(?m)^([ \t]*(?:export[ \t]+)?)` + keyVariable + `[ \t]*=([^\r\n]*)`)
+	assignment  = regexp.MustCompile(`^[ \t]*(?:export[ \t]+)?([A-Za-z0-9_.-]+)[ \t]*=[ \t]*`)
 )
 
 func (a *application) env() *cobra.Command {
@@ -63,11 +64,11 @@ func (a *application) saveKey(ctx context.Context, file string, stdin, overwrite
 		}
 		return err
 	}
-	matches := keyLine.FindAllSubmatch(before, -1)
+	matches := findSettings(before, keyVariable)
 	if len(matches) > 1 {
 		return invalid("%s sets %s more than once. Remove the extra lines first", file, keyVariable)
 	}
-	present := len(matches) == 1 && !emptyValue(matches[0][2])
+	present := len(matches) == 1 && !emptyValue(before[matches[0].value:matches[0].end])
 
 	repo := inspectRepository(ctx, path)
 	if repo.tracked {
@@ -120,11 +121,19 @@ func (a *application) saveKey(ctx context.Context, file string, stdin, overwrite
 	var lines []string
 	if write {
 		after := setKey(before, key)
+		// The file now holds a secret, so other users on this computer lose access.
+		private := mode &^ 0077
+		narrowed := existed && private != mode && runtime.GOOS != "windows"
+		mode = private
 		if err := (change{entry: entry{Path: path}, before: before, after: after, mode: mode, existed: existed}).apply(); err != nil {
 			return err
 		}
 		report["saved"], report["present"] = true, true
 		lines = append(lines, "Saved "+keyVariable+" to "+file+".")
+		if narrowed {
+			report["permissions"] = fmt.Sprintf("%04o", private)
+			lines = append(lines, "Only you can read "+file+" now.")
+		}
 		if report["verified"] != true {
 			lines = append(lines, "The key couldn't be checked with Context.dev. Try a request before you rely on it.")
 		}
@@ -143,9 +152,9 @@ func (a *application) saveKey(ctx context.Context, file string, stdin, overwrite
 
 func (a *application) findKey(ctx context.Context, stdin bool) (key, source string, err error) {
 	if stdin {
-		b, err := readBounded(a.in, 4096)
+		b, err := readInput(ctx, a.in, 4096)
 		if err != nil {
-			return "", "", invalid("Cannot read the key: %v", err)
+			return "", "", err
 		}
 		return strings.TrimSpace(string(b)), "stdin", nil
 	}
@@ -228,14 +237,62 @@ func appendLine(b []byte, line string) []byte {
 	return append(out, line+end...)
 }
 
+// setting locates one assignment. The end excludes the line break.
+type setting struct{ name, value, end int }
+
+// findSettings skips over quoted values, which can span lines and contain text
+// that looks like another assignment.
+func findSettings(b []byte, name string) (found []setting) {
+	for start := 0; start < len(b); {
+		at := assignment.FindSubmatchIndex(b[start:])
+		scan := start
+		if at != nil {
+			scan = start + at[1]
+			if size := quotedLength(b[scan:]); size > 0 {
+				scan += size
+			}
+		}
+		end := len(b)
+		if i := bytes.IndexByte(b[scan:], '\n'); i >= 0 {
+			end = scan + i
+		}
+		if at != nil && string(b[start+at[2]:start+at[3]]) == name {
+			last := end
+			if last > start && b[last-1] == '\r' {
+				last--
+			}
+			found = append(found, setting{start + at[2], min(start+at[1], last), last})
+		}
+		start = end + 1
+	}
+	return found
+}
+
+// quotedLength measures a leading quoted value. Without a closing quote the
+// value is plain text that ends with its line, as dotenv parsers treat it.
+func quotedLength(b []byte) int {
+	if len(b) == 0 || !bytes.ContainsRune([]byte("\"'`"), rune(b[0])) {
+		return 0
+	}
+	for i := 1; i < len(b); i++ {
+		switch b[i] {
+		case '\\':
+			i++
+		case b[0]:
+			return i + 1
+		}
+	}
+	return 0
+}
+
 func setKey(b []byte, key string) []byte {
-	at := keyLine.FindSubmatchIndex(b)
-	if at == nil {
+	found := findSettings(b, keyVariable)
+	if len(found) == 0 {
 		return appendLine(b, keyVariable+"="+key)
 	}
-	out := bytes.Clone(b[:at[3]])
+	out := bytes.Clone(b[:found[0].name])
 	out = append(out, keyVariable+"="+key...)
-	return append(out, b[at[1]:]...)
+	return append(out, b[found[0].end:]...)
 }
 
 type repository struct {

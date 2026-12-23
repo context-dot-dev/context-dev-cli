@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -20,6 +21,7 @@ const maxUpload = 50 << 20
 type upload struct {
 	name string
 	size int64
+	open func() (io.ReadCloser, error)
 	body []byte
 }
 
@@ -69,11 +71,8 @@ func pageRange(raw string) (object, error) {
 
 func (a *application) openUpload(path string) error {
 	if path == "-" {
-		a.opts.upload = &upload{name: "stdin"}
-		if a.opts.dryRun {
-			return nil
-		}
-		return a.opts.upload.read(a.in)
+		a.opts.upload = &upload{name: "stdin", open: func() (io.ReadCloser, error) { return io.NopCloser(a.in), nil }}
+		return nil
 	}
 	// Check first. Opening a named pipe would wait for a writer.
 	info, err := os.Stat(path)
@@ -83,34 +82,58 @@ func (a *application) openUpload(path string) error {
 	if !info.Mode().IsRegular() {
 		return invalid("%s is not a regular file", path)
 	}
-	a.opts.upload = &upload{name: filepath.Base(path), size: info.Size()}
+	a.opts.upload = &upload{name: filepath.Base(path), size: info.Size(), open: func() (io.ReadCloser, error) { return os.Open(path) }}
 	if info.Size() == 0 {
 		return invalid("%s is empty", path)
 	}
 	if info.Size() > maxUpload {
 		return invalid("%s is larger than the 50 MiB limit", path)
 	}
-	if a.opts.dryRun {
+	return nil
+}
+
+// load reads the file once, after sign-in and budget checks have passed. A
+// refused request never waits for a slow or endless input.
+func (u *upload) load(ctx context.Context) error {
+	if u.body != nil {
 		return nil
 	}
-	f, err := os.Open(path)
+	f, err := u.open()
 	if err != nil {
 		return invalid("Cannot open the file: %v", err)
 	}
 	defer f.Close()
-	return a.opts.upload.read(f)
-}
-
-func (u *upload) read(r io.Reader) error {
-	body, err := readBounded(r, maxUpload)
+	body, err := readInput(ctx, f, maxUpload)
 	if err != nil {
-		return invalid("Cannot read %s: %v", u.name, err)
+		return err
 	}
 	if len(body) == 0 {
 		return invalid("%s is empty", u.name)
 	}
 	u.body, u.size = body, int64(len(body))
 	return nil
+}
+
+// readInput lets Ctrl-C end a wait for input that hasn't arrived.
+func readInput(ctx context.Context, r io.Reader, limit int64) ([]byte, error) {
+	type result struct {
+		body []byte
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		body, err := readBounded(r, limit)
+		done <- result{body, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			return nil, invalid("Cannot read the input: %v", r.err)
+		}
+		return r.body, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (a *application) parse() *cobra.Command {

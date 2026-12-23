@@ -40,7 +40,7 @@ context-dev crawl docs.stripe.com --background --max-pages 2000 --include /docs/
 context-dev search "webhook retries" --limit 2 --urls --anonymous | context-dev scrape --stdin --anonymous --jsonl
 ```
 
-Use `--action` when the content only appears after a click, form entry or scroll. Repeat it for up to five steps in order, and check `meta.actions` for what happened. Only fill in forms the user asked for, never with their private data. For more than 500 pages use `crawl --background`. It returns a job ID, and `meta.next_command` collects the results.
+Use `--action` when the content only appears after a click, form entry or scroll. Repeat it for up to five steps in order, and check `meta.actions` for what happened. Only fill in forms the user asked for, never with their private data. For more than 500 pages use `crawl URL --background --max-pages N`, with N from the scope the user approved. Without `--max-pages` it still stops at 10 pages. It returns a job ID, and `meta.next_command` collects the results. If the number of pages collected equals N, tell the user the site may have more.
 
 To read a document on this machine that your own tools cannot open, such as a scanned PDF or a spreadsheet, use `context-dev parse FILE --agent`. This uploads the file to Context.dev, so use it only for a file the user asked you to read. Add `--ocr --pages 1-5` for scans and `-o FILE` without `--agent` to keep the whole text. For a document at a public URL use scrape.
 

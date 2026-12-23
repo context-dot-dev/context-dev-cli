@@ -421,6 +421,11 @@ func (a *application) request(ctx context.Context, name string, p object, ids ..
 				return nil, err
 			}
 		}
+		if name == "parse" && a.opts.upload != nil {
+			if err := a.opts.upload.load(ctx); err != nil {
+				return nil, err
+			}
+		}
 		data, status, err := a.send(ctx, r, p, cred.Token)
 		if status == http.StatusConflict && name == "batchResults" {
 			var f *failure
@@ -467,7 +472,7 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 			endpoint += "?" + q
 		}
 		if r.Path == "/parse" {
-			if a.opts.upload == nil {
+			if a.opts.upload == nil || a.opts.upload.body == nil {
 				return nil, 0, invalid("Choose a file to parse")
 			}
 			body = bytes.NewReader(a.opts.upload.body)

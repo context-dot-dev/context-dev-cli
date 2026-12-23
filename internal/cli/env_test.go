@@ -93,6 +93,11 @@ func TestEnvKeepsTheRestOfTheFile(t *testing.T) {
 		{"quoted empty", keyVariable + " = \"\"\r\nB=2\r\n", "KEY\r\nB=2\r\n", false},
 		{"comment", "# " + keyVariable + "=old\n", "# " + keyVariable + "=old\nKEY\n", false},
 		{"similar", "MY_" + keyVariable + "=x\n", "MY_" + keyVariable + "=x\nKEY\n", false},
+		{"inside a quoted value", "NOTES=\"first\n" + keyVariable + "=placeholder\nlast\"\nB=2\n", "NOTES=\"first\n" + keyVariable + "=placeholder\nlast\"\nB=2\nKEY\n", false},
+		{"after a quoted value", "NOTES='it\\'s\n" + keyVariable + "=x' # note\n" + keyVariable + "=\nB=2\n", "NOTES='it\\'s\n" + keyVariable + "=x' # note\nKEY\nB=2\n", false},
+		{"unclosed quote", "NAME=\"O\n" + keyVariable + "=\nB=2\n", "NAME=\"O\nKEY\nB=2\n", false},
+		{"apostrophe in a comment", "# don't\nA=it's\n" + keyVariable + "=''\n", "# don't\nA=it's\nKEY\n", false},
+		{"replace multiline", keyVariable + "=\"old\nvalue\"\nB=2\n", "KEY\nB=2\n", true},
 		{"replace", "export " + keyVariable + "=old_value\nB=$1\n", "export KEY\nB=$1\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,6 +117,24 @@ func TestEnvKeepsTheRestOfTheFile(t *testing.T) {
 				t.Fatalf("%q", got)
 			}
 		})
+	}
+}
+
+func TestEnvMakesTheFilePrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows files use access lists")
+	}
+	gitRepo(t)
+	t.Setenv(keyVariable, testKey)
+	a, _ := keyApp(t, 200)
+	writeTestFile(t, ".env", "A=1\n")
+	if err := os.Chmod(".env", 0644); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := invoke(t, a, 0, "env")
+	info, err := os.Stat(".env")
+	if err != nil || info.Mode().Perm() != 0600 || !strings.Contains(out, "Only you can read .env") {
+		t.Fatal(info.Mode(), out, err)
 	}
 }
 
