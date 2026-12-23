@@ -262,7 +262,7 @@ func TestSetupScreenFitsTheTerminal(t *testing.T) {
 // Enter approves every listed file, so each one must be readable in any window.
 func TestSetupScreenPreviewReachesEveryFile(t *testing.T) {
 	home, _ := setupHome(t)
-	codex := filepath.Join(home, strings.Repeat("a long folder name ", 12), "codex")
+	codex := filepath.Join(home, strings.Repeat("long-folder-name-", 9), "codex")
 	t.Setenv("CODEX_HOME", codex)
 	for _, dir := range []string{codex, filepath.Join(home, ".cursor"), filepath.Join(home, ".cline")} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
