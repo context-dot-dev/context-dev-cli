@@ -43,6 +43,8 @@ jobs:
           .\dist\2.0.0-rc.1\release\context-dev-windows-amd64.exe search example --dry-run
       - if: runner.os == 'Linux'
         run: node --test scripts/*.test.mjs
+      - if: runner.os != 'Linux'
+        run: node --test scripts/install.test.mjs
 
   tag:
     needs: test

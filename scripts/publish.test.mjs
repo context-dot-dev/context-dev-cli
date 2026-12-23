@@ -17,9 +17,10 @@ function fixture(t, version='2.0.0-rc.1') {
   const dir = join(root, version);
   const packages = new Map();
   for (const folder of ['npm','release']) mkdirSync(join(dir, folder), {recursive:true});
+  const binaries = ['context-dev-linux-arm64','context-dev-linux-amd64','context-dev-darwin-arm64','context-dev-darwin-amd64',
+    'context-dev-windows-arm64.exe','context-dev-windows-amd64.exe'];
   for (const file of ['checksums.txt','context-dev.rb','install.sh','install.ps1',
-    'context-dev-linux-arm64','context-dev-linux-amd64','context-dev-darwin-arm64','context-dev-darwin-amd64',
-    'context-dev-windows-arm64.exe','context-dev-windows-amd64.exe']) writeFileSync(join(dir,'release',file),file);
+    ...binaries,...binaries.map(name => name+'.gz')]) writeFileSync(join(dir,'release',file),file);
   for (const suffix of ['-darwin-arm64','-darwin-x64','-linux-arm64','-linux-x64','-win32-arm64','-win32-x64','']) {
     const file = 'context-dot-dev-cli'+suffix+'-'+version+'.tgz';
     writeFileSync(join(dir,'npm',file),file);
@@ -43,7 +44,7 @@ function fixture(t, version='2.0.0-rc.1') {
       }
       if (path === 'releases/42') {
         if (args.includes('PATCH')) {
-          assert.equal(github.assets.length,17);
+          assert.equal(github.assets.length,23);
           assert.equal(github.draft, true);
           assert.ok(args.includes('draft=false') && args.includes('make_latest='+!github.prerelease));
           github.draft = false;
@@ -99,18 +100,18 @@ function fixture(t, version='2.0.0-rc.1') {
   return state;
 }
 
-test('a complete rerun resumes after each of the 17 GitHub and 7 npm interruptions', async t => {
-  for (let i=0; i<24; i++) {
+test('a complete rerun resumes after each of the 23 GitHub and 7 npm interruptions', async t => {
+  for (let i=0; i<30; i++) {
     const f = fixture(t, i%2 === 0 ? '2.0.0' : '2.0.0-rc.1');
     f.stop = i;
     await assert.rejects(f.all(), /interrupted/);
-    assert.equal(f.github.draft, i < 17);
+    assert.equal(f.github.draft, i < 23);
     f.stop = -1;
     await f.all();
     await f.all();
-    assert.equal(f.writes, 24);
+    assert.equal(f.writes, 30);
     assert.equal(f.registry.size, 7);
-    assert.equal(f.github.assets.length, 17);
+    assert.equal(f.github.assets.length, 23);
   }
 });
 
@@ -123,13 +124,13 @@ test('a moved tag, different GitHub bytes, or npm conflict stops the release', a
   await f.publish('github');
   f.registry.set('@context-dot-dev/cli', {name:'@context-dot-dev/cli', version:'2.0.0-rc.1', dist:{integrity:'sha512-different'}});
   await assert.rejects(f.all(), /npm integrity mismatch/);
-  assert.equal(f.writes, 17);
+  assert.equal(f.writes, 23);
   f.github.assets[0].digest = 'sha256:bad';
   await assert.rejects(f.all(), /asset mismatch/);
   await assert.rejects(f.publish('npm'), /asset mismatch/);
   f.github.assets.shift();
   await assert.rejects(f.all(), /incomplete/);
-  assert.equal(f.writes, 17);
+  assert.equal(f.writes, 23);
 });
 
 test('only failed, empty expected uploads in a draft are replaceable', async t => {
@@ -141,7 +142,7 @@ test('only failed, empty expected uploads in a draft are replaceable', async t =
   asset.size = 0;
   await assert.rejects(f.publish('npm'), /asset mismatch/);
   await f.all();
-  assert.equal(f.writes, 24);
+  assert.equal(f.writes, 30);
   assert.equal(f.calls.filter(a => a.includes('DELETE')).length, 1);
 });
 
@@ -169,7 +170,7 @@ test('a slow npm scan waits for the verified native version before publishing th
   };
   await f.all();
   assert.equal(f.registry.size, 7);
-  assert.equal(f.writes, 24);
+  assert.equal(f.writes, 30);
 });
 
 test('metadata can precede the download, including on a retry with immutable native versions', async t => {
@@ -191,11 +192,11 @@ test('metadata can precede the download, including on a retry with immutable nat
   // Existing versions must also be downloadable before the launcher ships.
   status = 503;
   await assert.rejects(f.all(), /not downloadable.*cli-linux-arm64/);
-  assert.equal(f.writes, 23);
+  assert.equal(f.writes, 29);
   assert(!f.registry.has(launcher));
   status = 0;
   await f.all();
-  assert.equal(f.writes, 24);
+  assert.equal(f.writes, 30);
   assert(f.registry.has(launcher));
 });
 
@@ -215,7 +216,7 @@ test('reject wrong bytes and unexpected tarball URLs even with correct metadata 
   f.registry.get(target).dist.tarball = 'https://example.invalid/untrusted.tgz';
   f.download = () => assert.fail('no requests before metadata checks complete');
   await assert.rejects(f.all(), /Unexpected npm tarball URL/);
-  assert.equal(f.writes, 23);
+  assert.equal(f.writes, 29);
 });
 
 test('the launcher download must verify before reporting success without duplicate uploads', async t => {
@@ -227,7 +228,7 @@ test('the launcher download must verify before reporting success without duplica
   await assert.rejects(f.all(), /Oversized npm tarball/);
   f.download = download;
   await f.all();
-  assert.equal(f.writes, 24);
+  assert.equal(f.writes, 30);
 });
 
 test('a digest mismatch after a delayed response stops publication immediately', async t => {
@@ -276,5 +277,5 @@ test('a partial parallel failure drains the other uploads and retries only missi
   f.run = run;
   await f.all();
   assert.equal(f.registry.size, 7);
-  assert.equal(f.writes, 24);
+  assert.equal(f.writes, 30);
 });
