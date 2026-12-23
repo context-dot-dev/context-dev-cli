@@ -38,13 +38,18 @@
     Write-Host -NoNewline -ForegroundColor DarkGray ([string][char]0x2591 * (24 - $fill))
     Write-Host -NoNewline ('  {0,3}%  {1,-15}' -f [Math]::Floor(100 * $share), $size)
   }
+  # PowerShell cannot act on Ctrl-C inside a blocked network call, so return to it often.
+  function Wait-Task($task, [scriptblock]$waiting = {}) {
+    while (-not $task.Wait(100)) { & $waiting }
+    $task.Result
+  }
   # Stream the file. Invoke-WebRequest's own progress display slows Windows PowerShell 5.1 down.
   function Save-Asset([string]$file, [bool]$follow) {
-    $response = $target = $null
+    $request = $response = $target = $null
     try {
       $request = [System.Net.WebRequest]::Create("$base/$file")
       $request.UserAgent = 'context-dev-installer'
-      $response = $request.GetResponse()
+      $response = Wait-Task $request.GetResponseAsync()
       if ($response.ResponseUri.Scheme -ne 'https') { throw 'The server redirected to an unsafe address.' }
       $total = $response.ContentLength
       $source = $response.GetResponseStream()
@@ -52,21 +57,24 @@
       $buffer = New-Object byte[] 65536
       $clock = [System.Diagnostics.Stopwatch]::StartNew()
       [long]$done = 0
-      while (($read = $source.Read($buffer, 0, $buffer.Length)) -gt 0) {
+      $show = { if ($follow) { Show-Bar $done $total } }
+      while (($read = Wait-Task $source.ReadAsync($buffer, 0, $buffer.Length) $show) -gt 0) {
         $target.Write($buffer, 0, $read)
         $done += $read
-        if ($follow -and $clock.ElapsedMilliseconds -ge 100) {
-          Show-Bar $done $total
+        if ($clock.ElapsedMilliseconds -ge 100) {
+          & $show
           $clock.Restart()
         }
       }
       if ($total -ge 0 -and $done -ne $total) { throw 'The connection closed early.' }
-      if ($follow) { Show-Bar $done $total }
+      & $show
     } catch {
       throw "Download failed. Nothing installed. $($_.Exception.GetBaseException().Message)"
     } finally {
-      if ($target) { $target.Dispose() }
+      # Closing an unfinished response can wait for the rest of it. Abort first.
+      if ($request) { $request.Abort() }
       if ($response) { $response.Close() }
+      if ($target) { $target.Dispose() }
     }
   }
   function Get-Expected([string]$file) {
@@ -92,6 +100,7 @@
   New-Item -Path $dir -ItemType Directory | Out-Null
   try {
     $exe = Join-Path $dir $name
+    $cancelled = $true
     try {
       Show-Bar 0 0
       Save-Asset 'checksums.txt' $false
@@ -110,8 +119,13 @@
         }
         Assert-Asset $name
       }
+      $cancelled = $false
+    } catch {
+      $cancelled = $false
+      throw
     } finally {
       Clear-Bar
+      if ($cancelled -and $console) { Write-Host 'Cancelled. Nothing installed.' }
     }
     if ($bar) {
       Write-Host -NoNewline -ForegroundColor Green ('  ' + [char]0x2713)

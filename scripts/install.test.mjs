@@ -295,6 +295,19 @@ for (const shell of powershells) {
     }
   });
 
+  test(shell + ' stops a stalled download on Ctrl-C', {skip:windows && 'needs a Unix pseudo-terminal'}, async t => {
+    const body = await release(t, 'windows', {serve:stalled});
+    const headers = await release(t, 'windows', {serve:() => {}});
+    const started = Date.now();
+    const runs = await Promise.all([run(t, file(powershellInstaller(body.url)), {tty:{stop:' MB'}}),
+      run(t, file(powershellInstaller(headers.url)), {tty:{stop:'0%'}})]);
+    assert.ok(Date.now() - started < 20_000, 'Ctrl-C did not stop the download');
+    for (const out of runs) {
+      assert.match(out.screen, /Cancelled\. Nothing installed\./);
+      assert.doesNotMatch(out.screen, /SETUP/);
+    }
+  });
+
   test(shell + ' shows progress in a console', {skip:windows && 'needs a Unix pseudo-terminal'}, async t => {
     const r = await release(t, 'windows', {serve:slowly});
     const out = await run(t, file(powershellInstaller(r.url)), {tty:{}});
