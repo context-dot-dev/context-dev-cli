@@ -73,6 +73,15 @@ func queryString(p object) (string, error) {
 			}
 			q.Set(k, strings.Join(parts, ","))
 		case object:
+			if k == "pdf" {
+				for sub, n := range value {
+					if sub != "start" && sub != "end" {
+						return "", invalid("Unsupported PDF setting")
+					}
+					q.Set(k+"["+sub+"]", fmt.Sprint(n))
+				}
+				continue
+			}
 			// Never serialize credentials or custom headers into a GET URL.
 			if k != "timeoutOpts" {
 				return "", invalid("Unsupported query object %q", k)

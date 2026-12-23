@@ -741,6 +741,246 @@
         ]
       }
     },
+    "parse": {
+      "method": "POST",
+      "path": "/parse",
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "extension": {
+            "type": "string",
+            "enum": [
+              "warc",
+              "warc.gz",
+              "txt",
+              "text",
+              "md",
+              "markdown",
+              "html",
+              "htm",
+              "xhtml",
+              "xml",
+              "rss",
+              "atom",
+              "csv",
+              "tsv",
+              "yaml",
+              "yml",
+              "py",
+              "java",
+              "js",
+              "jsx",
+              "mjs",
+              "cjs",
+              "json",
+              "jsonl",
+              "ndjson",
+              "php",
+              "sh",
+              "bash",
+              "zsh",
+              "fish",
+              "rb",
+              "ts",
+              "tsx",
+              "rtf",
+              "srt",
+              "css",
+              "scss",
+              "less",
+              "styl",
+              "sass",
+              "svg",
+              "pdf",
+              "docx",
+              "doc",
+              "xlsx",
+              "xlsm",
+              "xlsb",
+              "xltx",
+              "xltm",
+              "xls",
+              "pptx",
+              "pptm",
+              "ppsx",
+              "ppsm",
+              "potx",
+              "potm",
+              "ppt",
+              "pps",
+              "pot",
+              "jpg",
+              "jpeg",
+              "jpe",
+              "png",
+              "gif",
+              "bmp",
+              "tiff",
+              "tif",
+              "webp",
+              "ppm",
+              "pbm",
+              "pgm",
+              "pnm"
+            ],
+            "description": "File type, such as `pdf`, `docx`, `xlsx`, `pptx`, `html`, `csv`, `png`, or `warc.gz`. Send it when `Content-Type` is missing or generic."
+          },
+          "includeLinks": {
+            "type": "boolean",
+            "default": true,
+            "description": "Keep link URLs in the Markdown."
+          },
+          "includeImages": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include image references in the Markdown."
+          },
+          "shortenBase64Images": {
+            "type": "boolean",
+            "default": true,
+            "description": "Shorten inline base64 image data."
+          },
+          "useMainContentOnly": {
+            "type": "boolean",
+            "default": false,
+            "description": "Keep only the main content, without navigation, headers, footers, or sidebars. Works on HTML-like files."
+          },
+          "ocr": {
+            "type": "boolean",
+            "default": false,
+            "description": "Read text in images and scanned PDF pages. Adds 1 credit per page read."
+          },
+          "forceOcr": {
+            "type": "boolean",
+            "default": false,
+            "description": "Read every PDF page with OCR, even pages that already have text. Turns on `ocr`. Adds 1 credit per page read."
+          },
+          "describeFigures": {
+            "type": "boolean",
+            "default": false,
+            "description": "Describe charts, diagrams, maps, and pictures in a PDF in words, so figures are searchable. Added after each caption as a `> **[Figure description]**` quote, without exact values. Adds 1 credit per page with a described figure."
+          },
+          "includeNumberedPages": {
+            "type": "boolean",
+            "default": false,
+            "description": "Start each PDF page with a `<!-- page N -->` marker, where `N` is the original page number."
+          },
+          "pdf": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "First page to parse, starting at 1."
+              },
+              "end": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Last page to parse. Defaults to the end of the document."
+              }
+            },
+            "additionalProperties": false,
+            "description": "PDF page range as a JSON object, such as `{\"start\": 2, \"end\": 5}`."
+          },
+          "client": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Client identifier for usage attribution."
+          },
+          "zdr": {
+            "type": "string",
+            "enum": [
+              "enabled",
+              "disabled"
+            ],
+            "default": "disabled",
+            "description": "`enabled` turns on zero data retention. Returns 403 `ZDR_NOT_ENABLED` unless your organization has ZDR."
+          },
+          "tags": {
+            "$ref": "#/components/schemas/RequestTags"
+          }
+        },
+        "required": []
+      },
+      "response": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "Always `true` for a successful parse."
+          },
+          "markdown": {
+            "type": "string",
+            "description": "The file content as GitHub Flavored Markdown."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "warc",
+              "text",
+              "markdown",
+              "html",
+              "xml",
+              "csv",
+              "tsv",
+              "yaml",
+              "python",
+              "java",
+              "javascript",
+              "json",
+              "jsonl",
+              "php",
+              "shell",
+              "ruby",
+              "typescript",
+              "rtf",
+              "srt",
+              "css",
+              "scss",
+              "less",
+              "stylus",
+              "sass",
+              "svg",
+              "pdf",
+              "docx",
+              "doc",
+              "xlsx",
+              "xls",
+              "pptx",
+              "ppt",
+              "jpg",
+              "png",
+              "gif",
+              "bmp",
+              "tiff",
+              "webp",
+              "ppm",
+              "pbm",
+              "pgm",
+              "pnm"
+            ],
+            "description": "File type the input was parsed as."
+          },
+          "key_metadata": {
+            "$ref": "#/components/schemas/KeyMetadata"
+          },
+          "request_id": {
+            "$ref": "#/components/schemas/RequestId"
+          }
+        },
+        "required": [
+          "success",
+          "markdown",
+          "type",
+          "request_id"
+        ]
+      }
+    },
     "answer": {
       "method": "POST",
       "path": "/web/answers",
@@ -3015,6 +3255,11 @@
                 "additionalProperties": {},
                 "description": "The `meta` you submitted with this URL."
               },
+              "scraped_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the page was fetched, in UTC. For a cache hit, when the cached copy was fetched; otherwise, when this batch finished fetching the page, including attempts that failed. Omitted when the batch never attempted the page, such as when it ran out of time or browser capacity first."
+              },
               "result": {
                 "$ref": "#/components/schemas/BatchScrapeResponse",
                 "description": "Scrape output, in the same shape as a `POST /web/scrape` response."
@@ -3060,6 +3305,11 @@
                 "additionalProperties": {},
                 "description": "The `meta` you submitted with this URL."
               },
+              "scraped_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the page was fetched, in UTC. For a cache hit, when the cached copy was fetched; otherwise, when this batch finished fetching the page, including attempts that failed. Omitted when the batch never attempted the page, such as when it ran out of time or browser capacity first."
+              },
               "error_code": {
                 "type": "string",
                 "description": "Machine-readable error code, such as `NOT_FOUND`."
@@ -3098,6 +3348,29 @@
         "$ref": "#/components/schemas/ScrapeResponse",
         "title": "Scrape result",
         "description": "The same response as `POST /web/scrape`, with a result or error for each format."
+      },
+      "BatchStorage": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "s3"
+            ],
+            "description": "Destination service for batch result files."
+          },
+          "url": {
+            "type": "string",
+            "pattern": "^s3:\\/\\/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](\\/.*)?$",
+            "description": "S3 bucket and optional prefix. Each gzipped NDJSON file is written under the batch ID, for example `s3://my-bucket/context-dev/batch_9f2c8a/part-0.ndjson.gz`."
+          }
+        },
+        "required": [
+          "type",
+          "url"
+        ],
+        "additionalProperties": false,
+        "description": "Amazon S3 destination for batch results. Allow the Context.dev delivery role to use `s3:PutObject` on the prefix only when `aws:PrincipalTag/organization_id` equals your Context.dev organization ID. Results remain available from `GET /batch/{batch_id}/results` even if an upload fails."
       },
       "BatchSubmitRequest": {
         "type": "object",
@@ -3184,6 +3457,9 @@
             ],
             "additionalProperties": false,
             "description": "Webhook to notify when the batch finishes. Pass `retry: {}` for automatic retries, or omit `retry` for a single attempt."
+          },
+          "storage": {
+            "$ref": "#/components/schemas/BatchStorage"
           },
           "tags": {
             "type": "array",
@@ -6020,6 +6296,10 @@
           "credits_remaining": {
             "type": "integer",
             "description": "Credits your organization has left after this request."
+          },
+          "burst": {
+            "type": "boolean",
+            "description": "True when this request ran above the normal concurrency limit at 2× the usual credit cost."
           }
         },
         "required": [
@@ -6276,6 +6556,10 @@
           "credits_used": {
             "type": "integer",
             "description": "Credits charged for this request."
+          },
+          "burst": {
+            "type": "boolean",
+            "description": "True when this request ran above the normal concurrency limit at 2× the usual credit cost."
           },
           "key_id": {
             "type": [
@@ -7871,7 +8155,7 @@
               "$ref": "#/components/schemas/WebScrapeAction"
             },
             "maxItems": 5,
-            "description": "Browser actions to run, in order, before each check. Requires a paid plan. Changing it resets the baseline."
+            "description": "Browser actions to run, in order, before each check. Requires pay as you go or a subscription. Changing it resets the baseline."
           }
         },
         "required": [
@@ -10646,8 +10930,8 @@
               },
               "zip": {
                 "type": "string",
-                "pattern": "^\\d{5}$",
-                "description": "US delivery ZIP code that `amazon-search`, `amazon-product`, `amazon-pricing`, and `amazon-bestsellers` localize prices, availability, delivery, offers, and ads to. Without it, Amazon picks a location from the exit IP. Only these parsers accept it."
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 -]{2,9}$",
+                "description": "Delivery ZIP or postal code that `amazon-search`, `amazon-product`, `amazon-pricing`, and `amazon-bestsellers` localize prices, availability, delivery, offers, and ads to, in the format of the URL's marketplace (for example `10001`, `M5V 2T6`, `SW1A 1AA`, or `10115`). Without it, amazon.com picks a location from the exit IP and the other marketplaces deliver to their capital (`M5V 2T6`, `EC1A 1BB`, `10115`). Only these parsers accept it."
               }
             },
             "required": [
@@ -11004,7 +11288,7 @@
         "discriminator": {
           "propertyName": "type"
         },
-        "description": "Scrape as a signed-in user. Create a profile with `type: \"new\"` and your credentials, then reuse it with `type: \"existing\"`. Requires a paid plan and an HTTPS URL. Can't be combined with ZDR, custom headers, `formats.bytes`, or prebuilt parsers other than `emails`, `phone-numbers`, and `links`."
+        "description": "Scrape as a signed-in user. Create a profile with `type: \"new\"` and your credentials, then reuse it with `type: \"existing\"`. Requires an HTTPS URL and either pay as you go or a subscription. Can't be combined with ZDR, custom headers, `formats.bytes`, or prebuilt parsers other than `emails`, `phone-numbers`, and `links`."
       },
       "ScrapeRequest": {
         "type": "object",
@@ -12704,7 +12988,7 @@
         "properties": {
           "profile": {
             "$ref": "#/components/schemas/ScrapeProfile",
-            "description": "Scrape as a signed-in user with a new or saved browser profile. Requires a paid plan and an HTTPS URL. Can't be combined with ZDR, custom headers, `formats.bytes`, or prebuilt parsers other than `emails`, `phone-numbers`, and `links`."
+            "description": "Scrape as a signed-in user with a new or saved browser profile. Requires an HTTPS URL and either pay as you go or a subscription. Can't be combined with ZDR, custom headers, `formats.bytes`, or prebuilt parsers other than `emails`, `phone-numbers`, and `links`."
           },
           "country": {
             "type": "string",
@@ -12775,7 +13059,7 @@
             },
             "minItems": 1,
             "maxItems": 5,
-            "description": "Browser steps to run, in order, before capture. Requires a paid plan. Skips the cache."
+            "description": "Browser steps to run, in order, before capture. Requires pay as you go or a subscription. Skips the cache."
           },
           "waitFor": {
             "anyOf": [

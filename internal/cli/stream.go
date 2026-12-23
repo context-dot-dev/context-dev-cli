@@ -34,6 +34,12 @@ func (a *application) resumeBatch(id string, p object) string {
 	return hint
 }
 
+func (a *application) collectBatch(id string) string {
+	all := *a
+	all.opts.all = true
+	return all.resumeBatch(id, object{})
+}
+
 func (a *application) waitBatch(ctx context.Context, id string, p object) (string, error) {
 	wait, cancel := context.WithTimeout(ctx, a.opts.timeout)
 	defer cancel()

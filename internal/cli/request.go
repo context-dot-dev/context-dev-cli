@@ -212,7 +212,7 @@ func (a *application) runData(ctx context.Context, name string, params object, u
 	if err = validate(name, params); err != nil {
 		return err
 	}
-	if r.Method == "GET" {
+	if r.Method == "GET" || name == "parse" {
 		if _, err = queryString(params); err != nil {
 			return err
 		}
@@ -228,6 +228,9 @@ func (a *application) runData(ctx context.Context, name string, params object, u
 		}
 		if needsKey(name, params) {
 			preview["api_key_required"] = true
+		}
+		if file := a.opts.upload; file != nil {
+			preview["file"] = object{"name": file.name, "bytes": file.size}
 		}
 		if a.opts.idempotencyKey != "" {
 			preview["headers"] = object{"Idempotency-Key": a.opts.idempotencyKey}
@@ -368,12 +371,18 @@ func onlyFields(params object, fields ...string) bool {
 	return true
 }
 
+// A key meant for another server must not be sent to the public API.
+func (a *application) customBase() bool {
+	base := os.Getenv("CONTEXT_DEV_BASE_URL")
+	return base != "" && strings.TrimRight(base, "/") != a.api
+}
+
 func (a *application) request(ctx context.Context, name string, p object, ids ...string) (object, error) {
 	r, err := bind(name, ids)
 	if err != nil {
 		return nil, err
 	}
-	if os.Getenv("CONTEXT_DEV_BASE_URL") != "" && strings.TrimRight(os.Getenv("CONTEXT_DEV_BASE_URL"), "/") != a.api {
+	if a.customBase() {
 		return nil, invalid("A custom CONTEXT_DEV_BASE_URL is set. Unset it before using the public API.")
 	}
 	if needsKey(name, p) && (a.opts.anonymous || a.opts.profile != "" || strings.TrimSpace(os.Getenv("CONTEXT_DEV_API_KEY")) == "") {
@@ -448,13 +457,21 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 	defer cancel()
 	endpoint := a.api + r.Path
 	var body io.Reader
-	if r.Method == "GET" {
+	contentType := "application/json"
+	if r.Method == "GET" || r.Path == "/parse" {
 		q, e := queryString(p)
 		if e != nil {
 			return nil, 0, e
 		}
 		if q != "" {
 			endpoint += "?" + q
+		}
+		if r.Path == "/parse" {
+			if a.opts.upload == nil {
+				return nil, 0, invalid("Choose a file to parse")
+			}
+			body = bytes.NewReader(a.opts.upload.body)
+			contentType = "application/octet-stream"
 		}
 	} else if r.Method != "DELETE" && (len(p) > 0 || strings.HasSuffix(r.Path, "/retry")) {
 		raw, e := json.Marshal(p)
@@ -473,7 +490,7 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 	}
 	a.setClientHeaders(req.Header, token != "")
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -513,6 +530,11 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 				f.RequiredPermission = need
 				f.NextCommand = "context-dev whoami"
 			}
+			if v["error_code"] == "PAID_PLAN_REQUIRED" {
+				f.Code = "PAID_PLAN_REQUIRED"
+				f.Message = "This option needs pay as you go or a subscription."
+				f.NextCommand = "context-dev usage"
+			}
 			if f.NextCommand == "" {
 				f.NextCommand = "context-dev whoami"
 			}
@@ -545,11 +567,20 @@ func (a *application) send(ctx context.Context, r route, p object, token string)
 		if status >= 500 && r.Method == "GET" {
 			f.Retryable = true
 		}
+		if status == http.StatusServiceUnavailable && r.Path == "/parse" {
+			// Parsing is at capacity. Nothing was read or billed.
+			f.Retry = resp.Header.Get("Retry-After")
+			f.Retryable = true
+		}
+		if v["error_code"] == "PDF_IMAGES_ONLY" {
+			f.Code = "OCR_REQUIRED"
+			f.Message = "This PDF has no text, only scanned pages. Add --ocr to read them for 1 extra credit per page."
+		}
 		if status == 422 && v["error_code"] == "PROFILE_SESSION_EXPIRED" {
 			f.Code = "PROFILE_SESSION_EXPIRED"
 			f.NextCommand = "context-dev browser profiles"
 		}
-		if msg := stringVal(v["message"]); f.APIErrorCode == "" && msg != "" && len(msg) <= 800 && (token == "" || !strings.Contains(msg, token)) {
+		if msg := stringVal(v["message"]); f.APIErrorCode == "" && f.Code != "OCR_REQUIRED" && msg != "" && len(msg) <= 800 && (token == "" || !strings.Contains(msg, token)) {
 			f.Message += " " + clean(msg)
 		}
 		return nil, status, f

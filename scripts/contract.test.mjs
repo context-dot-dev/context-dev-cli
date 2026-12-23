@@ -69,7 +69,8 @@ test('a contract-only PR enables new body and query fields in the compiled CLI',
   }));
   for (const {method, path, request, response, path_params, headers} of Object.values(operations)) {
     const op = {responses: {200: body(response)}, parameters: [...params(path_params,'path'), ...params(headers,'header')]};
-    if (method === 'GET') op.parameters.push(...params(request,'query'));
+    if (method === 'GET' || path === '/parse') op.parameters.push(...params(request,'query'));
+    if (path === '/parse') op.requestBody = {content: {'application/octet-stream': {schema: {type: 'string', format: 'binary'}}}};
     else if (method === 'POST' || method === 'PATCH') op.requestBody = body(request);
     (paths[path] ??= {})[method.toLowerCase()] = op;
   }

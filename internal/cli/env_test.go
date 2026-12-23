@@ -1,0 +1,277 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+const testKey = "ctxt_secret_0123456789abcdef"
+
+func gitRepo(t *testing.T) string {
+	t.Helper()
+	isolate(t)
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "init", "-q")
+	t.Chdir(dir)
+	return dir
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+	return string(out)
+}
+
+func keyApp(t *testing.T, status int) (*application, *atomic.Int32) {
+	var calls atomic.Int32
+	return testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/v1/org/usage" || r.Header.Get("Authorization") != "Bearer "+testKey {
+			t.Errorf("unexpected check %s", r.URL)
+		}
+		w.WriteHeader(status)
+		fmt.Fprint(w, `{"credits_remaining":1}`)
+	}), &calls
+}
+
+func TestEnvSavesAnIgnoredKey(t *testing.T) {
+	dir := gitRepo(t)
+	t.Setenv(keyVariable, testKey)
+	a, calls := keyApp(t, 200)
+	out, _ := invoke(t, a, 0, "env", "--dry-run", "--json")
+	if decode(t, out)["present"] != false || exists(filepath.Join(dir, ".env")) || calls.Load() != 0 {
+		t.Fatal("preview had side effects", out)
+	}
+	out, err := invoke(t, a, 0, "env", "--json")
+	d := decode(t, out)
+	if d["saved"] != true || d["verified"] != true || d["source"] != "environment" || strings.Contains(out+err, testKey) {
+		t.Fatal(out, err)
+	}
+	if textFile(t, ".env") != keyVariable+"="+testKey+"\n" || textFile(t, ".gitignore") != "/.env\n" {
+		t.Fatal(textFile(t, ".gitignore"))
+	}
+	if info, e := os.Stat(".env"); e != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
+		t.Fatal("key file is readable by others")
+	}
+	if status := git(t, dir, "status", "--porcelain", "-uall"); strings.Contains(status, ".env") {
+		t.Fatal(status)
+	}
+	// A second run is a safe way to check for a key.
+	out, _ = invoke(t, a, 0, "env", "--json")
+	if d = decode(t, out); d["saved"] != false || d["present"] != true || calls.Load() != 1 || textFile(t, ".gitignore") != "/.env\n" {
+		t.Fatal(out)
+	}
+}
+
+func TestEnvKeepsTheRestOfTheFile(t *testing.T) {
+	gitRepo(t)
+	a, _ := keyApp(t, 403) // A restricted key is still a valid key.
+	writeTestFile(t, ".gitignore", ".env*\n")
+	for _, tc := range []struct {
+		name, before, after string
+		overwrite           bool
+	}{
+		{"append", "A=1\nB=2", "A=1\nB=2\nKEY\n", false},
+		{"windows", "A=1\r\nB=2\r\n", "A=1\r\nB=2\r\nKEY\r\n", false},
+		{"fill", "A=1\n" + keyVariable + "=\nB=2\n", "A=1\nKEY\nB=2\n", false},
+		{"quoted empty", keyVariable + " = \"\"\r\nB=2\r\n", "KEY\r\nB=2\r\n", false},
+		{"comment", "# " + keyVariable + "=old\n", "# " + keyVariable + "=old\nKEY\n", false},
+		{"similar", "MY_" + keyVariable + "=x\n", "MY_" + keyVariable + "=x\nKEY\n", false},
+		{"replace", "export " + keyVariable + "=old_value\nB=$1\n", "export KEY\nB=$1\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeTestFile(t, ".env", tc.before)
+			args := []string{"env", "--stdin"}
+			if tc.overwrite {
+				a.in = strings.NewReader(testKey)
+				invoke(t, a, 0, args...)
+				if textFile(t, ".env") != tc.before {
+					t.Fatal("replaced a key without --overwrite")
+				}
+				args = append(args, "--overwrite")
+			}
+			a.in = strings.NewReader(testKey + "\n")
+			invoke(t, a, 0, args...)
+			if got := textFile(t, ".env"); got != strings.ReplaceAll(tc.after, "KEY\n", keyVariable+"="+testKey+"\n") && got != strings.ReplaceAll(tc.after, "KEY\r\n", keyVariable+"="+testKey+"\r\n") {
+				t.Fatalf("%q", got)
+			}
+		})
+	}
+}
+
+func TestEnvRefusesUnsafeFiles(t *testing.T) {
+	dir := gitRepo(t)
+	t.Setenv(keyVariable, testKey)
+	a := testApp(t, nil)
+	writeTestFile(t, ".env.example", keyVariable+"=\n")
+	git(t, dir, "add", ".env.example")
+	_, err := invoke(t, a, 2, "env", "--file", ".env.example")
+	if !strings.Contains(err, "tracked by Git") || strings.Contains(textFile(t, ".env.example"), testKey) {
+		t.Fatal(err)
+	}
+	writeTestFile(t, "twice.env", keyVariable+"=a\n"+keyVariable+"=b\n")
+	invoke(t, a, 2, "env", "--file", "twice.env")
+	invoke(t, a, 2, "env", "--file", "missing/.env")
+	invoke(t, a, 2, "env", "--anonymous")
+	invoke(t, a, 2, "env", "--profile", "work")
+	if runtime.GOOS != "windows" {
+		writeTestFile(t, "real.env", "")
+		if e := os.Symlink("real.env", "link.env"); e != nil {
+			t.Fatal(e)
+		}
+		if _, err = invoke(t, a, 2, "env", "--file", "link.env"); !strings.Contains(err, "symlink") {
+			t.Fatal(err)
+		}
+	}
+	// A deeper rule wins over ours, so neither file may be left behind.
+	a, _ = keyApp(t, 200)
+	writeTestFile(t, "app/.gitignore", "")
+	writeTestFile(t, "app/config/.gitignore", "")
+	writeTestFile(t, ".git/info/exclude", "")
+	writeTestFile(t, "odd [name].env", "KEEP=1\n")
+	_, err = invoke(t, a, 2, "env", "--file", "odd [name].env")
+	if !strings.Contains(err, "Nothing was saved") || exists(".gitignore") || textFile(t, "odd [name].env") != "KEEP=1\n" {
+		t.Fatal(err)
+	}
+}
+
+func TestEnvInAMonorepo(t *testing.T) {
+	dir := gitRepo(t)
+	t.Setenv(keyVariable, testKey)
+	a, _ := keyApp(t, 200)
+	writeTestFile(t, ".gitignore", "node_modules")
+	writeTestFile(t, "apps/web/package.json", "{}")
+	invoke(t, a, 0, "env", "--file", "apps/web/.env.local")
+	if textFile(t, ".gitignore") != "node_modules\n/apps/web/.env.local\n" {
+		t.Fatal(textFile(t, ".gitignore"))
+	}
+	writeTestFile(t, "apps/api/.gitignore", "dist\n")
+	t.Chdir(filepath.Join(dir, "apps", "api"))
+	invoke(t, a, 0, "env")
+	if textFile(t, ".gitignore") != "dist\n/.env\n" {
+		t.Fatal(textFile(t, ".gitignore"))
+	}
+	if status := git(t, dir, "status", "--porcelain", "-uall"); strings.Contains(status, ".env") {
+		t.Fatal(status)
+	}
+}
+
+func TestEnvKeySources(t *testing.T) {
+	isolate(t)
+	t.Chdir(t.TempDir()) // Outside Git.
+	a := testApp(t, nil)
+	_, err := invoke(t, a, 3, "env", "--agent")
+	if f := obj(decode(t, err)["error"]); f["code"] != "API_KEY_REQUIRED" || !strings.Contains(err, keysPage) {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", "short", "ctxt_secret_with space 123", "ctxt_secret_'quote'0123", testKey + "\nSECOND=1"} {
+		a.in = strings.NewReader(bad)
+		if out, err := invoke(t, a, 2, "env", "--stdin"); bad != "" && strings.Contains(out+err, bad) {
+			t.Fatal("printed the input")
+		}
+	}
+	a, _ = keyApp(t, 401)
+	a.interactive = true
+	a.readSecret = func(context.Context) (string, error) { return " " + testKey + " ", nil }
+	_, err = invoke(t, a, 3, "env")
+	if !strings.Contains(err, "rejected") || strings.Contains(err, testKey) || exists(".env") {
+		t.Fatal(err)
+	}
+	a, _ = keyApp(t, 500)
+	a.interactive = true
+	a.readSecret = func(context.Context) (string, error) { return testKey, nil }
+	out, _ := invoke(t, a, 0, "env")
+	if !strings.Contains(out, "couldn't be checked") || !strings.Contains(textFile(t, ".env"), testKey) || exists(".gitignore") {
+		t.Fatal(out)
+	}
+	// A key for another server is never sent to the public API.
+	t.Setenv("CONTEXT_DEV_BASE_URL", "https://proxy.example.com/v1")
+	a = testApp(t, nil)
+	a.in = strings.NewReader(testKey)
+	out, _ = invoke(t, a, 0, "env", "--stdin", "--file", "other.env", "--json")
+	if decode(t, out)["verified"] != false {
+		t.Fatal(out)
+	}
+}
+
+func TestEnvWarnsWhenGitCannotAnswer(t *testing.T) {
+	isolate(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writeTestFile(t, ".git/HEAD", "broken")
+	t.Setenv(keyVariable, testKey)
+	a, _ := keyApp(t, 200)
+	out, _ := invoke(t, a, 0, "env", "--json")
+	if decode(t, out)["git_checked"] != false {
+		t.Fatal(out)
+	}
+}
+
+func TestSetupBuildSkill(t *testing.T) {
+	home := isolate(t)
+	a := testApp(t, nil)
+	skill := filepath.Join(home, ".claude", "skills", "context-build", "SKILL.md")
+	out, _ := invoke(t, a, 0, "setup", "build", "--client", "claude-code,codex,goose,agy", "--yes")
+	if !strings.Contains(textFile(t, skill), "name: context-build") || !strings.Contains(out, "context-dev env") ||
+		exists(filepath.Join(home, ".claude", "CLAUDE.md")) || exists(filepath.Join(home, ".claude", "skills", "context-web")) {
+		t.Fatal("installed more or less than the build skill", out)
+	}
+	for _, path := range []string{".agents/skills", ".gemini/config/skills"} {
+		if !exists(filepath.Join(home, path, "context-build", "SKILL.md")) {
+			t.Error("missing", path)
+		}
+	}
+	invoke(t, a, 0, "setup", "--client", "claude-code", "--yes")
+	if !strings.Contains(textFile(t, filepath.Join(home, ".claude", "skills", "context-web", "SKILL.md")), "name: context-web") {
+		t.Fatal("wrong web skill")
+	}
+	out, _ = invoke(t, a, 0, "setup", "status", "--json")
+	if strings.Contains(out, `"changed"`) {
+		t.Fatal(out)
+	}
+	m, err := readState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, e := range m {
+		if e.Path == skill {
+			writeTestFile(t, skill, "older")
+			e.Hash = digest([]byte("older"))
+			m[k] = e
+		}
+	}
+	if err = applyChanges(nil, m); err != nil {
+		t.Fatal(err)
+	}
+	invoke(t, a, 0, "setup", "refresh", "--yes")
+	if !strings.Contains(textFile(t, skill), "name: context-build") {
+		t.Fatal("refresh installed the wrong skill")
+	}
+	writeTestFile(t, skill, "edited by hand")
+	if _, stderr := invoke(t, a, 1, "setup", "build", "--client", "claude-code", "--yes"); !strings.Contains(stderr, "setup build --client claude-code") {
+		t.Fatal(stderr)
+	}
+	writeTestFile(t, skill, string(mustSkill(skill)))
+	invoke(t, a, 0, "setup", "undo", "--yes")
+	if exists(skill) {
+		t.Fatal("undo left the skill")
+	}
+}
+
+func mustSkill(path string) []byte { content, _ := skillContent(path); return content }

@@ -29,6 +29,7 @@ type application struct {
 	now                            func() time.Time
 	auth                           vault
 	openBrowser                    func(string) error
+	readSecret                     func(context.Context) (string, error)
 	testDisplay                    func() *display
 	pollInterval                   time.Duration
 	opts                           options
@@ -41,6 +42,7 @@ type options struct {
 	maxCredits                                     int
 	budgetSet, yes, includeBody, follow, wait, all bool
 	idempotencyKey, secretFile                     string
+	upload                                         *upload
 }
 
 func newApp(version, clientID string) *application {
@@ -50,7 +52,7 @@ func newApp(version, clientID string) *application {
 	return &application{in: os.Stdin, out: os.Stdout, stderr: os.Stderr,
 		interactive: term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())), terminal: term.IsTerminal(int(os.Stdout.Fd())),
 		version: version, api: "https://api.context.dev/v1", issuer: "https://www.context.dev", clientID: clientID,
-		now: time.Now, auth: systemVault{}, openBrowser: openBrowser, pollInterval: 10 * time.Second,
+		now: time.Now, auth: systemVault{}, openBrowser: openBrowser, readSecret: readSecret, pollInterval: 10 * time.Second,
 		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
@@ -245,10 +247,10 @@ func (a *application) root() *cobra.Command {
 			root.AddCommand(c)
 		}
 	}
-	add("web", a.search(), a.scrape(), a.siteMap(), a.crawl(), a.answer(), a.brand(), a.enrich())
+	add("web", a.search(), a.scrape(), a.siteMap(), a.crawl(), a.parse(), a.answer(), a.brand(), a.enrich())
 	add("automate", a.batches(), a.monitors())
 	add("account", a.usage(), a.logs(), a.webhooks(), a.browser(), a.feedback())
-	add("setup", a.login(), a.logout(), a.status(true), a.status(false), a.setup(true), a.setup(false), a.doctor(), a.mcp())
+	add("setup", a.login(), a.logout(), a.status(true), a.status(false), a.setup(true), a.setup(false), a.env(), a.doctor(), a.mcp())
 	root.AddCommand(a.update(), a.uninstall())
 	root.AddCommand(command("version", "Show the installed version", 0, 0, func(*cobra.Command, []string) error {
 		return a.report(object{"version": a.version}, "context-dev "+a.version)
@@ -319,7 +321,7 @@ func (a *application) root() *cobra.Command {
 		}
 		fmt.Fprintln(a.out, root.Long)
 		for _, group := range []struct{ title, commands string }{
-			{"Web and data", "search scrape map crawl answer brand enrich"},
+			{"Web and data", "search scrape map crawl parse answer brand enrich"},
 			{"Automation", "batches monitors"},
 			{"Account and debugging", "usage logs webhooks browser feedback"},
 		} {
@@ -338,7 +340,7 @@ func (a *application) root() *cobra.Command {
 				fmt.Fprintf(a.out, "  %-21s%s\n", use, cmd.Short)
 			}
 		}
-		fmt.Fprintln(a.out, "\nSign-in and setup   login  whoami  logout  status  init  setup  mcp  doctor")
+		fmt.Fprintln(a.out, "\nSign-in and setup   login  whoami  logout  status  init  setup  env  mcp  doctor")
 		fmt.Fprintln(a.out, "CLI tools           schema  help  completion  version  update  uninstall")
 		fmt.Fprintln(a.out, "\nUse context-dev COMMAND --help for flags, help --all for the full list.")
 		fmt.Fprintln(a.out, "Preview requests with --dry-run. Use --agent for bounded JSON and no prompts.")

@@ -126,6 +126,9 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 			if invalid, _ := v["invalid_urls"].([]any); len(invalid) > 0 {
 				partial = true
 			}
+			if id := stringVal(v["id"]); resourceID.MatchString(id) {
+				meta["next_command"] = a.collectBatch(id)
+			}
 		case "batchGet":
 			// The links grant temporary access to private batch results. The
 			// CLI has a paginated results reader, so omit bearer URLs.
@@ -183,6 +186,19 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 		}
 		if len(problems) > 0 {
 			meta["errors"] = problems
+		}
+		if steps, ok := v["actionsApplied"].([]any); ok {
+			meta["actions"] = steps
+		}
+		data = record
+	case "parse":
+		markdown, ok := v["markdown"].(string)
+		if !ok {
+			return false, badResponse("markdown")
+		}
+		record := object{"type": v["type"], "markdown": markdown}
+		if a.opts.upload != nil {
+			record["file"] = a.opts.upload.name
 		}
 		data = record
 	case "enrich":
@@ -272,6 +288,15 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 			fmt.Fprintln(a.stderr, clean(k+" failed: "+stringVal(obj(issue)["message"])))
 		}
 	}
+	steps, _ := meta["actions"].([]any)
+	for i, item := range steps {
+		if step := obj(item); step["status"] != "applied" {
+			fmt.Fprintln(a.stderr, clean(fmt.Sprintf("Action %d %v: %v", i+1, step["status"], step["instruction"])))
+		}
+	}
+	if next := stringVal(meta["next_command"]); next != "" {
+		fmt.Fprintln(a.stderr, "Next step", next)
+	}
 	if meta["truncated"] == true {
 		fmt.Fprintln(a.stderr, "Text truncated by --max-chars.")
 	}
@@ -349,17 +374,12 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 			if !ok {
 				return false, badResponse(single)
 			}
-			if a.terminal && (a.opts.output == "" || a.opts.output == "-") {
-				s = clean(s)
-			}
-			if !strings.HasSuffix(s, "\n") {
-				s += "\n"
-			}
-			_, err := io.WriteString(w, s)
-			return partial, err
+			return partial, a.printText(w, s)
 		default:
 			return partial, pretty(w, value)
 		}
+	case "parse":
+		return partial, a.printText(w, stringVal(obj(data)["markdown"]))
 	case "usage":
 		return partial, printUsage(w, v)
 	case "history":
@@ -378,6 +398,18 @@ func (a *application) render(w io.Writer, name string, params, v object, urls bo
 		return partial, err
 	}
 	return partial, pretty(w, data)
+}
+
+// Documents can contain terminal control sequences. Files keep every byte.
+func (a *application) printText(w io.Writer, s string) error {
+	if a.terminal && (a.opts.output == "" || a.opts.output == "-") {
+		s = clean(s)
+	}
+	if !strings.HasSuffix(s, "\n") {
+		s += "\n"
+	}
+	_, err := io.WriteString(w, s)
+	return err
 }
 func badResponse(field string) error {
 	return problem(1, "INVALID_RESPONSE", "Missing or invalid "+field+" in the API response.")

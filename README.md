@@ -110,6 +110,7 @@ The first two examples work anonymously. For the rest, [sign in](#sign-in-and-ch
 | Read one page | `context-dev scrape example.com --anonymous` |
 | List URLs on a site | `context-dev map docs.stripe.com --urls` |
 | Read linked pages | `context-dev crawl docs.stripe.com --max-pages 3` |
+| Convert a local file to Markdown | `context-dev parse report.pdf` |
 | Get an answer with sources | `context-dev answer "When does Stripe retry a webhook?"` |
 | Find a logo, colors, and fonts | `context-dev brand stripe.com --json` |
 | Find a profile by work email | `context-dev enrich jane@example.com` |
@@ -193,6 +194,39 @@ A crawl defaults to 10 pages. Answers default to `--mode fast`. Preview `--mode 
 </details>
 
 <details>
+<summary><strong>Convert a local PDF, Office file, or image</strong></summary>
+
+`parse` uploads a file of up to 50 MB and returns Markdown. It reads PDF, Word, Excel, PowerPoint, HTML, CSV, images, and [other formats](https://docs.context.dev/parse/formats).
+
+```sh
+context-dev parse report.pdf -o report.md
+context-dev parse report.pdf --pages 2-5 --page-numbers
+context-dev parse scan.pdf --ocr --pages 1-3 --max-credits 4
+```
+
+A file costs 1 credit. `--ocr` reads scanned pages, and `--describe-figures` explains charts in words. Each adds up to 1 credit per page, so set `--pages` to use them with `--max-credits`. For a document at a public URL, use `scrape`.
+
+</details>
+
+<details>
+<summary><strong>Click, type, or scroll before reading a page</strong></summary>
+
+Describe each step in plain language. Steps run in order, up to five per page.
+
+```sh
+context-dev scrape https://quotes.toscrape.com/search.aspx \
+  --action 'Select "Albert Einstein" in the Author dropdown' \
+  --action 'Select "success" in the Tag dropdown' \
+  --action 'Click the Search button'
+```
+
+For exact control, pass a JSON action, such as `--action '{"type":"scroll","amount":"max","maxScrolls":5}'` or `--action '{"type":"waitFor","selector":".quote"}'`. See [browser actions](https://docs.context.dev/scrape/browser-actions) for every type.
+
+Actions add 1 credit per page and need pay as you go or a subscription. If a step fails, the CLI says which one and exits with code 5, and the page isn't billed. `--json` lists every step in `meta.actions`.
+
+</details>
+
+<details>
 <summary><strong>Save HTML, take a screenshot, or extract structured data</strong></summary>
 
 ```sh
@@ -241,6 +275,14 @@ To submit it, run `context-dev login --batches write`, remove `--dry-run`, and c
 | `context-dev batches results BATCH_ID --wait --all --jsonl` | Wait for completion and stream every page of results. |
 | `context-dev batches cancel BATCH_ID` | Stop remaining work. |
 | `context-dev batches delete BATCH_ID` | Permanently remove a finished job and its results. |
+
+To crawl a large site in the background, add `--background` to `crawl`. It accepts up to 100,000 pages, returns a job ID right away, and prints the command that collects the results.
+
+```sh
+context-dev crawl docs.stripe.com --background --max-pages 2000 --include /webhooks --dry-run
+```
+
+`--include` and `--exclude` take regular expressions. The job reserves credits for `--max-pages` and refunds the pages it doesn't use.
 
 If a download stops, rerun the results command with the same ID. Pass `error.resume_cursor` to `--cursor` when available to resume after the last completed page.
 
@@ -342,7 +384,8 @@ Choose from `agy` (Antigravity CLI, personal skill only), `claude-code`, `cline`
 
 | Command | What it does |
 | --- | --- |
-| `context-dev setup skills --client pi` | Install only the skill. |
+| `context-dev setup skills --client pi` | Install only the web research skill. |
+| `context-dev setup build --client pi` | Install only the app integration skill. Add `--scope project` to share it with your team. |
 | `context-dev setup defaults --client codex` | Prefer Context.dev for public research. |
 | `context-dev setup --scope project --client codex` | Configure the current project. Review the diff before committing. |
 | `context-dev setup mcp --client cursor --anonymous` | Register a local MCP server for anonymous search and scrape. |
@@ -362,6 +405,23 @@ npx -y @context-dot-dev/cli@latest init --client gemini --mcp --anonymous
 The local server runs as `context-dev mcp` over standard input and output. Without `--anonymous`, it also offers `map`, `crawl`, `answer`, `brand`, and `enrich`. Use `--profile work` to select an existing login without copying credentials into agent settings. See `context-dev://guide` in your client. Account data and changes stay in the CLI.
 
 </details>
+
+### Add Context.dev to your app
+
+Install the [app integration skill](skills/context-build/SKILL.md), then save an API key from your app's folder.
+
+```sh
+context-dev setup build
+context-dev env
+```
+
+Start a new agent session and describe the feature you want.
+
+> Add an endpoint that takes a URL and returns the page as Markdown using Context.dev.
+
+The skill has your agent pick the right SDK and endpoint, keep the key on the server, handle errors, and check the result with a real request.
+
+`context-dev env` asks for a key from your [dashboard](https://www.context.dev/dashboard/api-keys) without showing it, checks it, and saves it as `CONTEXT_DEV_API_KEY` in `.env`. It refuses files that Git tracks and adds the file to `.gitignore` if needed. Use `--file .env.local` for another file, `--stdin` in scripts, or `--overwrite` to replace a key. If your shell already has `CONTEXT_DEV_API_KEY`, `env` saves that one.
 
 ## Scripts and output
 

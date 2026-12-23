@@ -206,11 +206,18 @@ func (a *application) siteMap() *cobra.Command {
 	return dataCommand("map", c)
 }
 
+type crawlFlags struct {
+	discoveryFlags
+	pages, depth      int
+	main, images, ocr bool
+	background        bool
+	formats           []string
+	hook              string
+}
+
 func (a *application) crawl() *cobra.Command {
-	var pages, depth int
-	var main, images, ocr bool
-	var d discoveryFlags
-	c := command("crawl URL", "Read multiple pages as Markdown within a page limit", 1, 1, func(c *cobra.Command, args []string) error {
+	var o crawlFlags
+	c := a.mutation(command("crawl URL", "Read multiple pages as Markdown within a page limit", 1, 1, func(c *cobra.Command, args []string) error {
 		raw, e := a.input(args[0])
 		if e != nil {
 			return e
@@ -219,31 +226,115 @@ func (a *application) crawl() *cobra.Command {
 		if e != nil {
 			return e
 		}
-		p := object{"url": target, "maxPages": pages}
-		if c.Flags().Changed("max-depth") {
-			p["maxDepth"] = depth
+		if o.background {
+			if args[0] == "-" {
+				a.interactive = false
+			}
+			return a.backgroundCrawl(c, target, o)
 		}
-		if main {
+		for _, name := range []string{"format", "webhook", "secret-output", "idempotency-key"} {
+			if c.Flags().Changed(name) {
+				return invalid("--%s requires --background", name)
+			}
+		}
+		if o.pages > 500 {
+			return invalid("crawl reads up to 500 pages in one request. Add --background for up to 100,000")
+		}
+		p := object{"url": target, "maxPages": o.pages}
+		if c.Flags().Changed("max-depth") {
+			p["maxDepth"] = o.depth
+		}
+		if o.main {
 			p["useMainContentOnly"] = true
 		}
-		if images {
+		if o.images {
 			p["includeImages"] = true
 		}
-		if ocr {
+		if o.ocr {
 			p["pdf"] = object{"ocr": true}
 		}
-		if e = d.apply(c, p, "followSubdomains"); e != nil {
+		if e = o.apply(c, p, "followSubdomains"); e != nil {
 			return e
 		}
 		return a.runData(c.Context(), "crawl", p, false)
-	})
-	c.Example = "  context-dev crawl docs.stripe.com --max-pages 10 --max-depth 2 --jsonl\n  context-dev crawl example.com --main-only --max-credits 10 --dry-run"
+	}))
+	c.Example = "  context-dev crawl docs.stripe.com --max-pages 10 --max-depth 2 --jsonl\n  context-dev crawl example.com --main-only --max-credits 10 --dry-run\n  context-dev crawl example.com --background --max-pages 2000 --dry-run"
 	f := c.Flags()
-	f.IntVar(&pages, "max-pages", 10, "Maximum pages to read (1–500)")
-	f.IntVar(&depth, "max-depth", 0, "Maximum link depth (0 reads the start page, omit for unlimited depth)")
-	f.BoolVar(&main, "main-only", false, "Keep main page content")
-	f.BoolVar(&images, "images", false, "Include image references in Markdown")
-	f.BoolVar(&ocr, "ocr", false, "Read scanned PDFs")
-	d.flags(c)
-	return dataCommand("crawl", c)
+	f.IntVar(&o.pages, "max-pages", 10, "Maximum pages to read (1–500, or up to 100000 with --background)")
+	f.IntVar(&o.depth, "max-depth", 0, "Maximum link depth (0 reads the start page, omit for unlimited depth)")
+	f.BoolVar(&o.main, "main-only", false, "Keep main page content")
+	f.BoolVar(&o.images, "images", false, "Include image references in Markdown")
+	f.BoolVar(&o.ocr, "ocr", false, "Read scanned PDFs")
+	f.BoolVar(&o.background, "background", false, "Start a batch job and return its ID instead of waiting (needs batch write access)")
+	f.StringSliceVarP(&o.formats, "format", "f", nil, "Scrape formats for each page (default markdown, with --background)")
+	f.StringVar(&o.hook, "webhook", "", "URL to receive the completion event (with --background)")
+	f.StringVar(&a.opts.secretFile, "secret-output", "", "New private file for the one-time webhook secret (with --background)")
+	a.idempotencyFlag(c)
+	o.flags(c)
+	c = dataCommand("crawl", c)
+	c.Annotations["variants"] = "batchSubmit"
+	return c
+}
+
+// backgroundCrawl submits the same crawl as a batch job. Links outside
+// --include are neither followed nor returned, so both rules carry the pattern.
+func (a *application) backgroundCrawl(c *cobra.Command, target string, o crawlFlags) error {
+	if o.x.zdr {
+		return invalid("A background crawl stores its results, so it cannot use --zdr")
+	}
+	controls := object{"maxUrls": o.pages}
+	if c.Flags().Changed("max-depth") {
+		controls["maxDepth"] = o.depth
+	}
+	if o.subdomains {
+		controls["followSubdomains"] = true
+	}
+	match := func(pattern string) []any { return []any{object{"kind": "regex", "pattern": pattern}} }
+	if o.include != "" {
+		controls["follow"], controls["scrape"] = match(o.include), match(o.include)
+	}
+	if o.exclude != "" {
+		controls["exclude"] = match(o.exclude)
+	}
+	formats := object{}
+	for _, format := range o.formats {
+		formats[format] = true
+	}
+	if len(formats) == 0 {
+		formats["markdown"] = true
+	}
+	data := object{"formats": formats, "source": object{"type": "start_url", "url": target, "controls": controls}}
+	shared := object{}
+	if o.main {
+		shared["mainContentOnly"] = true
+	}
+	if o.ocr {
+		shared["parsers"] = object{"pdf": object{"ocr": "auto"}}
+	}
+	if len(shared) > 0 {
+		data["sharedParams"] = shared
+	}
+	if o.images {
+		data["markdownParams"] = object{"includeImages": true}
+	}
+	if c.Flags().Changed("max-age") {
+		if o.age < 0 {
+			return invalid("--max-age cannot be negative")
+		}
+		data["maxAgeMs"] = o.age.Milliseconds()
+	}
+	job := object{"input": object{"mode": "crawl", "data": data}}
+	if o.hook != "" {
+		job["webhook"] = object{"url": o.hook}
+	}
+	if err := o.x.apply(job); err != nil {
+		return err
+	}
+	if err := a.validateHook(job, true); err != nil {
+		return err
+	}
+	if err := validateBatchInput(obj(job["input"])); err != nil {
+		return err
+	}
+	return a.runData(c.Context(), "batchSubmit", job, false)
 }
