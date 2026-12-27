@@ -503,6 +503,10 @@ Choose your shell to see how to enable tab completion.
 - Undo project settings from each project with `context-dev setup undo --scope project`. Then run `context-dev uninstall` to remove the managed binary, personal integrations and any `PATH` line that setup added. If your shell profile was linked, edited or made read-only since setup, uninstall leaves it alone and tells you which lines to remove. Saved logins remain unless you add `--purge`.
 - If you installed through another package manager, use it to update or uninstall.
 
+### Update notifications
+
+When running in an interactive terminal, the CLI checks GitHub Releases at most once per day and prints an update recommendation to stderr only when a newer stable release is available. For a managed native install, it asks to update now; Enter accepts and `n` declines. It never checks for JSON, JSONL, agent, piped, or CI output, and it does not affect command output or exit status. Set `CONTEXT_DEV_NO_UPDATE_NOTIFIER=1` to opt out. On Windows where terminal ownership cannot be safely established, it prints a passive `context-dev update` hint instead of reading input. Run `context-dev update` to check the latest release and update a managed native install; package-managed installs should use their original package manager.
+
 </details>
 
 ## Contributing

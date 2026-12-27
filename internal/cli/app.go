@@ -32,6 +32,7 @@ type application struct {
 	readSecret                     func(context.Context) (string, error)
 	testDisplay                    func() *display
 	pollInterval                   time.Duration
+	foreground                     func() bool
 	opts                           options
 }
 type options struct {
@@ -53,7 +54,7 @@ func newApp(version, clientID string) *application {
 		interactive: term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())), terminal: term.IsTerminal(int(os.Stdout.Fd())),
 		version: version, api: "https://api.context.dev/v1", issuer: "https://www.context.dev", clientID: clientID,
 		now: time.Now, auth: systemVault{}, openBrowser: openBrowser, readSecret: readSecret, pollInterval: 10 * time.Second,
-		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		foreground: foregroundTerminal, http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 type keylessLimit struct {
@@ -96,7 +97,9 @@ func (a *application) execute(ctx context.Context, args []string) int {
 	root.SetErr(a.stderr)
 	root.SetArgs(args)
 	cmd, err := root.ExecuteContextC(ctx)
+	// Run only after success so errors remain focused.
 	if err == nil {
+		a.checkForUpdate(ctx, cmd)
 		return 0
 	}
 	var f *failure

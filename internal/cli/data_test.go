@@ -83,7 +83,7 @@ func isolate(t *testing.T) string {
 		"CONTEXT_DEV_API_KEY", "CONTEXT_DEV_BASE_URL", "CONTEXT_DEV_OAUTH_CLIENT_ID",
 		"CODEX_HOME", "CLAUDE_CONFIG_DIR", "HERMES_HOME", "GEMINI_CLI_HOME", "PI_CODING_AGENT_DIR",
 		"OPENCLAW_HOME", "OPENCLAW_STATE_DIR", "OPENCLAW_PROFILE", "GOOSE_PATH_ROOT", "CLINE_DIR", "CLINE_DATA_DIR",
-		"SHELL", "ZDOTDIR",
+		"SHELL", "ZDOTDIR", "CI", "CONTEXT_DEV_NO_UPDATE_NOTIFIER",
 	} {
 		t.Setenv(k, "")
 	}
@@ -105,6 +105,7 @@ func testApp(t *testing.T, handler http.HandlerFunc) *application {
 	a.terminal = false
 	a.now = func() time.Time { return time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC) }
 	a.in = strings.NewReader("")
+	a.foreground = func() bool { return true }
 	return a
 }
 func invoke(t *testing.T, a *application, expected int, args ...string) (string, string) {

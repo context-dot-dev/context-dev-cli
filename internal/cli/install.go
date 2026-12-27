@@ -259,47 +259,10 @@ func (a *application) update() *cobra.Command {
 		if !yes && !a.confirm(msg+". Update?") {
 			return invalid("Update cancelled. Use --yes to confirm.")
 		}
-		name := "context-dev-" + runtime.GOOS + "-" + runtime.GOARCH
-		if runtime.GOOS == "windows" {
-			name += ".exe"
+		if e = a.installRelease(ctx, r, p); e != nil {
+			return e
 		}
-		for _, asset := range r.Assets {
-			if asset.Name != name || asset.URL != "https://github.com/"+repo+"/releases/download/"+r.Tag+"/"+name || !strings.HasPrefix(asset.Digest, "sha256:") {
-				continue
-			}
-			dl, e := http.NewRequestWithContext(ctx, "GET", asset.URL, nil)
-			if e != nil {
-				return e
-			}
-			// This request carries no Context.dev token. Follow GitHub's release CDN redirect only over TLS.
-			client := *a.http
-			client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-				if req.URL.Scheme != "https" || len(via) > 4 {
-					return fmt.Errorf("unsafe download redirect")
-				}
-				return nil
-			}
-			resp, e := client.Do(dl)
-			if e != nil {
-				return e
-			}
-			defer resp.Body.Close()
-			if resp.StatusCode != 200 {
-				return fmt.Errorf("download failed (HTTP %d)", resp.StatusCode)
-			}
-			b, e := readBounded(resp.Body, 128<<20)
-			if e != nil {
-				return e
-			}
-			if len(b) == 0 || "sha256:"+digest(b) != asset.Digest {
-				return fmt.Errorf("release digest mismatch. Installation unchanged")
-			}
-			if e = p.install(b); e != nil {
-				return e
-			}
-			return a.report(object{"installed": r.Tag}, "Updated to "+r.Tag)
-		}
-		return fmt.Errorf("no verified release for this platform")
+		return a.report(object{"installed": r.Tag}, "Updated to "+r.Tag)
 	})
 	c.Flags().BoolVar(&check, "check", false, "Check only")
 	c.Flags().BoolVarP(&yes, "yes", "y", false, "Approve update")
@@ -405,4 +368,44 @@ func (a *application) uninstall() *cobra.Command {
 	c.Flags().BoolVar(&purge, "purge", false, "Also revoke and remove all saved OAuth sessions")
 	c.Flags().BoolVarP(&yes, "yes", "y", false, "Approve uninstall")
 	return c
+}
+
+func (a *application) installRelease(ctx context.Context, r release, p *binaryPlan) error {
+	name := "context-dev-" + runtime.GOOS + "-" + runtime.GOARCH
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	for _, asset := range r.Assets {
+		if asset.Name != name || asset.URL != "https://github.com/"+repo+"/releases/download/"+r.Tag+"/"+name || !strings.HasPrefix(asset.Digest, "sha256:") {
+			continue
+		}
+		req, e := http.NewRequestWithContext(ctx, "GET", asset.URL, nil)
+		if e != nil {
+			return e
+		}
+		client := *a.http
+		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" || len(via) > 4 {
+				return fmt.Errorf("unsafe download redirect")
+			}
+			return nil
+		}
+		resp, e := client.Do(req)
+		if e != nil {
+			return e
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return fmt.Errorf("download failed (HTTP %d)", resp.StatusCode)
+		}
+		b, e := readBounded(resp.Body, 128<<20)
+		if e != nil {
+			return e
+		}
+		if len(b) == 0 || "sha256:"+digest(b) != asset.Digest {
+			return fmt.Errorf("release digest mismatch. Installation unchanged")
+		}
+		return p.install(b)
+	}
+	return fmt.Errorf("no verified release for this platform")
 }
