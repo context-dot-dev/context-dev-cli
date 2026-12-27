@@ -149,3 +149,30 @@ func TestManagedExecutable(t *testing.T) {
 		t.Fatal("symlinked managed target accepted")
 	}
 }
+
+func TestUpdateNoticeSkipsNoInputAndBackground(t *testing.T) {
+	for _, args := range [][]string{{"--version", "--no-input"}, {"search", "--help", "--no-input"}} {
+		t.Run(strings.Join(args, "/"), func(t *testing.T) {
+			isolate(t)
+			a := testApp(t, nil)
+			a.version = "2.0.0"
+			a.interactive, a.terminal = true, true
+			calls := 0
+			a.http.Transport = updateTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, nil })
+			invoke(t, a, 0, args...)
+			if calls != 0 {
+				t.Fatal("checked")
+			}
+		})
+	}
+	a := testApp(t, nil)
+	a.version = "2.0.0"
+	a.interactive, a.terminal = true, true
+	a.foreground = func() bool { return false }
+	calls := 0
+	a.http.Transport = updateTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, nil })
+	a.checkForUpdate(context.Background(), noticeCmd())
+	if calls != 0 {
+		t.Fatal("background checked")
+	}
+}

@@ -27,10 +27,10 @@ type updateNoticeCache struct {
 // checkForUpdate is best-effort. It never runs for machine output and gives the
 // request a tiny grace period; a slow network is silently deferred to tomorrow.
 func (a *application) checkForUpdate(ctx context.Context, cmd *cobra.Command) {
-	if !a.interactive || !a.terminal || cmd == nil || a.version == "dev" {
+	if !a.interactive || !a.terminal || !a.foreground() || cmd == nil || a.version == "dev" {
 		return
 	}
-	if a.opts.json || a.opts.lines || a.opts.agent || a.opts.dryRun {
+	if a.opts.json || a.opts.lines || a.opts.agent || a.opts.dryRun || a.opts.noInput {
 		return
 	}
 	if machineCommand(cmd) {
@@ -182,7 +182,7 @@ func hasReleaseAsset(r release) bool {
 
 func (a *application) offerUpgrade(ctx context.Context, current string, r release, p *binaryPlan) {
 	fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s. Update now? [Y/n] ", current, r.Tag)
-	if !a.askUpdate(ctx) {
+	if !a.foreground() || !a.askUpdate(ctx) {
 		return
 	}
 	installCtx, cancel := context.WithTimeout(ctx, a.opts.timeout)

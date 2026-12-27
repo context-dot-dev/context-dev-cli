@@ -105,6 +105,7 @@ func testApp(t *testing.T, handler http.HandlerFunc) *application {
 	a.terminal = false
 	a.now = func() time.Time { return time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC) }
 	a.in = strings.NewReader("")
+	a.foreground = func() bool { return true }
 	return a
 }
 func invoke(t *testing.T, a *application, expected int, args ...string) (string, string) {
