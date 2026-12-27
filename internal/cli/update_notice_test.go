@@ -24,17 +24,17 @@ func TestUpdateNoticeDailyInteractiveOnly(t *testing.T) {
 	})
 	var stderr bytes.Buffer
 	a.stderr = &stderr
-	a.checkForUpdate(context.Background())
+	a.checkForUpdate(context.Background(), nil)
 	if calls != 1 || !strings.Contains(stderr.String(), "Update available: 2.0.0 → v2.1.0") || !strings.Contains(stderr.String(), "context-dev update") {
 		t.Fatalf("unexpected first check: calls=%d output=%q", calls, stderr.String())
 	}
 	stderr.Reset()
-	a.checkForUpdate(context.Background())
+	a.checkForUpdate(context.Background(), nil)
 	if calls != 1 || stderr.Len() != 0 {
 		t.Fatalf("repeated check was not cached: calls=%d output=%q", calls, stderr.String())
 	}
 	now = now.Add(24 * time.Hour)
-	a.checkForUpdate(context.Background())
+	a.checkForUpdate(context.Background(), nil)
 	if calls != 2 {
 		t.Fatalf("next-day check did not run: %d", calls)
 	}
@@ -47,12 +47,12 @@ func TestUpdateNoticeSkipsMachineAndFailures(t *testing.T) {
 	a.interactive, a.terminal = false, false
 	calls := 0
 	a.http.Transport = updateTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, context.DeadlineExceeded })
-	a.checkForUpdate(context.Background())
+	a.checkForUpdate(context.Background(), []string{"--json"})
 	if calls != 0 {
 		t.Fatal("machine output checked for updates")
 	}
 	a.interactive, a.terminal = true, true
-	a.checkForUpdate(context.Background())
+	a.checkForUpdate(context.Background(), nil)
 	if calls != 1 {
 		t.Fatal("interactive check did not run")
 	}
