@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -49,12 +50,12 @@ func (a *application) checkForUpdate(ctx context.Context, cmd *cobra.Command) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return
 	}
-	lock := flock.New(path + ".lock")
-	ok, err := lock.TryLock()
+	noticeLock := flock.New(path + ".lock")
+	ok, err := noticeLock.TryLock()
 	if err != nil || !ok {
 		return
 	}
-	defer func() { _ = lock.Unlock() }()
+	defer func() { _ = noticeLock.Unlock() }()
 	cache, _ := readUpdateNoticeCache(path)
 	now := a.now()
 	if !cache.CheckedAt.IsZero() && now.Sub(cache.CheckedAt) >= 0 && now.Sub(cache.CheckedAt) < updateCheckInterval {
@@ -87,11 +88,25 @@ func (a *application) checkForUpdate(ctx context.Context, cmd *cobra.Command) {
 	// has been confirmed and immediately before rendering a notice.
 	hint := "Use the package manager you installed with to upgrade."
 	if managedRunningBinary() {
-		fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s. Update now? [Y/n] ", current, release.Tag)
-		if a.ask("", true) {
-			_ = a.installRelease(ctx, release, true)
+		p, e := planInstall(false)
+		if e == nil && p.managed && p.source == "" && hasReleaseAsset(release) {
+			fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s. Update now? [Y/n] ", current, release.Tag)
+			if a.ask("", true) {
+				installCtx, cancel := context.WithTimeout(context.Background(), a.opts.timeout)
+				defer cancel()
+				unlock, e := lock(installCtx, "setup")
+				if e == nil {
+					defer unlock()
+					if e = a.installRelease(installCtx, release, p); e == nil {
+						fmt.Fprintln(a.stderr, "Updated to "+release.Tag)
+					}
+				}
+				if e != nil {
+					fmt.Fprintln(a.stderr, "Update failed:", e)
+				}
+			}
+			return
 		}
-		return
 	}
 	fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s · %s\n", current, release.Tag, hint)
 }
@@ -159,4 +174,17 @@ func managedExecutable(source, target, marker string) bool {
 	}
 	actual, err := fileHash(target)
 	return err == nil && string(expected) == actual
+}
+
+func hasReleaseAsset(r release) bool {
+	name := "context-dev-" + runtime.GOOS + "-" + runtime.GOARCH
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	for _, a := range r.Assets {
+		if a.Name == name && a.URL == "https://github.com/"+repo+"/releases/download/"+r.Tag+"/"+name && strings.HasPrefix(a.Digest, "sha256:") {
+			return true
+		}
+	}
+	return false
 }
