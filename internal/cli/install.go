@@ -406,3 +406,42 @@ func (a *application) uninstall() *cobra.Command {
 	c.Flags().BoolVarP(&yes, "yes", "y", false, "Approve uninstall")
 	return c
 }
+
+func (a *application) installRelease(ctx context.Context, r release, quiet bool) error {
+	releaseLock, e := lock(ctx, "setup")
+	if e != nil {
+		return e
+	}
+	defer releaseLock()
+	p, e := planInstall(false)
+	if e != nil || !p.managed || p.source != "" {
+		return e
+	}
+	name := "context-dev-" + runtime.GOOS + "-" + runtime.GOARCH
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	for _, asset := range r.Assets {
+		if asset.Name != name || asset.URL != "https://github.com/"+repo+"/releases/download/"+r.Tag+"/"+name || !strings.HasPrefix(asset.Digest, "sha256:") {
+			continue
+		}
+		req, e := http.NewRequestWithContext(ctx, "GET", asset.URL, nil)
+		if e != nil {
+			return e
+		}
+		resp, e := a.http.Do(req)
+		if e != nil {
+			return e
+		}
+		b, e := readBounded(resp.Body, 128<<20)
+		resp.Body.Close()
+		if e != nil {
+			return e
+		}
+		if len(b) == 0 || "sha256:"+digest(b) != asset.Digest {
+			return fmt.Errorf("release digest mismatch. Installation unchanged")
+		}
+		return p.install(b)
+	}
+	return fmt.Errorf("no verified release for this platform")
+}

@@ -87,7 +87,11 @@ func (a *application) checkForUpdate(ctx context.Context, cmd *cobra.Command) {
 	// has been confirmed and immediately before rendering a notice.
 	hint := "Use the package manager you installed with to upgrade."
 	if managedRunningBinary() {
-		hint = "Run context-dev update"
+		fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s. Update now? [Y/n] ", current, release.Tag)
+		if a.ask("", true) {
+			_ = a.installRelease(ctx, release, true)
+		}
+		return
 	}
 	fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s · %s\n", current, release.Tag, hint)
 }
