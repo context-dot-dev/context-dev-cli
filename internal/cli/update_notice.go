@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/spf13/cobra"
 	"golang.org/x/mod/semver"
 )
 
@@ -23,19 +24,17 @@ type updateNoticeCache struct {
 
 // checkForUpdate is best-effort. It never runs for machine output and gives the
 // request a tiny grace period; a slow network is silently deferred to tomorrow.
-func (a *application) checkForUpdate(ctx context.Context, args []string) {
-	if !a.interactive || !a.terminal || machineFlag(args) || a.opts.json || a.opts.lines || a.opts.agent || strings.Contains(strings.Join(args, " "), "update") || a.version == "dev" || os.Getenv("CI") != "" || os.Getenv("CONTEXT_DEV_NO_UPDATE_NOTIFIER") != "" {
+func (a *application) checkForUpdate(ctx context.Context, cmd *cobra.Command) {
+	if !a.interactive || !a.terminal || a.opts.json || a.opts.lines || a.opts.agent || cmd == nil || cmd.Name() == "update" || a.version == "dev" || os.Getenv("CI") != "" || os.Getenv("CONTEXT_DEV_NO_UPDATE_NOTIFIER") != "" {
 		return
 	}
 	current := "v" + strings.TrimPrefix(a.version, "v")
 	if !stableVersion(current) {
 		return
 	}
-	if os.Getenv("CONTEXT_DEV_UPDATE_NOTIFIER_TEST") == "" {
-		plan, err := planInstall(false)
-		if err != nil || !plan.managed || plan.source != "" {
-			return
-		}
+	managed := false
+	if plan, err := planInstall(false); err == nil {
+		managed = plan.managed && plan.source == ""
 	}
 	path, err := statePath("update-check.json")
 	if err != nil {
@@ -78,7 +77,11 @@ func (a *application) checkForUpdate(ctx context.Context, args []string) {
 	if semver.Compare(current, release.Tag) >= 0 {
 		return
 	}
-	fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s\nRun `context-dev update` to upgrade this managed install, or set CONTEXT_DEV_NO_UPDATE_NOTIFIER=1 to disable this notice.\n\n", a.version, release.Tag)
+	hint := "Run `context-dev update` to upgrade this managed install."
+	if !managed {
+		hint = "Use the package manager you installed with to upgrade."
+	}
+	fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s\n%s Set CONTEXT_DEV_NO_UPDATE_NOTIFIER=1 to disable this notice.\n\n", a.version, release.Tag, hint)
 }
 func stableVersion(v string) bool { return semver.IsValid(v) && semver.Prerelease(v) == "" }
 func readUpdateNoticeCache(path string) (updateNoticeCache, error) {

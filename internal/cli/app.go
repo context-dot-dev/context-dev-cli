@@ -98,9 +98,7 @@ func (a *application) execute(ctx context.Context, args []string) int {
 	cmd, err := root.ExecuteContextC(ctx)
 	// Run only after success so errors remain focused.
 	if err == nil {
-		a.checkForUpdate(ctx, args)
-	}
-	if err == nil {
+		a.checkForUpdate(ctx, cmd)
 		return 0
 	}
 	var f *failure
