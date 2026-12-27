@@ -57,3 +57,17 @@ func TestUpdateNoticeSkipsMachineAndFailures(t *testing.T) {
 		t.Fatal("interactive check did not run")
 	}
 }
+
+func TestUpdateNoticeSkipsCI(t *testing.T) {
+	isolate(t)
+	t.Setenv("CI", "true")
+	a := testApp(t, nil)
+	a.version = "2.0.0"
+	a.interactive, a.terminal = true, true
+	calls := 0
+	a.http.Transport = updateTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, nil })
+	a.checkForUpdate(context.Background(), nil)
+	if calls != 0 {
+		t.Fatal("CI checked for updates")
+	}
+}

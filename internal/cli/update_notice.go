@@ -24,7 +24,7 @@ type updateNoticeCache struct {
 // checkForUpdate is best-effort. It never runs for machine output and gives the
 // request a tiny grace period; a slow network is silently deferred to tomorrow.
 func (a *application) checkForUpdate(ctx context.Context, args []string) {
-	if !a.interactive || !a.terminal || machineFlag(args) || a.opts.json || a.opts.lines || a.opts.agent || a.version == "dev" || os.Getenv("CONTEXT_DEV_NO_UPDATE_NOTIFIER") != "" {
+	if !a.interactive || !a.terminal || machineFlag(args) || a.opts.json || a.opts.lines || a.opts.agent || a.version == "dev" || os.Getenv("CI") != "" || os.Getenv("CONTEXT_DEV_NO_UPDATE_NOTIFIER") != "" {
 		return
 	}
 	current := "v" + strings.TrimPrefix(a.version, "v")
