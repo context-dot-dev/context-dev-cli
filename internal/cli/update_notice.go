@@ -42,28 +42,7 @@ func (a *application) checkForUpdate(ctx context.Context, cmd *cobra.Command) {
 	if !stableVersion(current) {
 		return
 	}
-	path, err := statePath("update-check.json")
-	if err != nil {
-		return
-	}
-	// atomicWrite below creates the cache directory; create it once for the lock.
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return
-	}
-	noticeLock := flock.New(path + ".lock")
-	ok, err := noticeLock.TryLock()
-	if err != nil || !ok {
-		return
-	}
-	defer func() { _ = noticeLock.Unlock() }()
-	cache, _ := readUpdateNoticeCache(path)
-	now := a.now()
-	if !cache.CheckedAt.IsZero() && now.Sub(cache.CheckedAt) >= 0 && now.Sub(cache.CheckedAt) < updateCheckInterval {
-		return
-	}
-	// An unwritable cache means no request: never turn a transient filesystem
-	// problem into a network hit on every command.
-	if err := writeUpdateNoticeCache(path, updateNoticeCache{CheckedAt: now}); err != nil {
+	if !a.claimUpdateCheck() {
 		return
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
@@ -90,25 +69,33 @@ func (a *application) checkForUpdate(ctx context.Context, cmd *cobra.Command) {
 	if managedRunningBinary() {
 		p, e := planInstall(false)
 		if e == nil && p.managed && p.source == "" && hasReleaseAsset(release) {
-			fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s. Update now? [Y/n] ", current, release.Tag)
-			if a.ask("", true) {
-				installCtx, cancel := context.WithTimeout(context.Background(), a.opts.timeout)
-				defer cancel()
-				unlock, e := lock(installCtx, "setup")
-				if e == nil {
-					defer unlock()
-					if e = a.installRelease(installCtx, release, p); e == nil {
-						fmt.Fprintln(a.stderr, "Updated to "+release.Tag)
-					}
-				}
-				if e != nil {
-					fmt.Fprintln(a.stderr, "Update failed:", e)
-				}
-			}
+			a.offerUpgrade(ctx, current, release, p)
 			return
 		}
 	}
 	fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s · %s\n", current, release.Tag, hint)
+}
+
+func (a *application) claimUpdateCheck() bool {
+	path, err := statePath("update-check.json")
+	if err != nil {
+		return false
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return false
+	}
+	l := flock.New(path + ".lock")
+	ok, err := l.TryLock()
+	if err != nil || !ok {
+		return false
+	}
+	defer l.Unlock()
+	cache, _ := readUpdateNoticeCache(path)
+	now := a.now()
+	if !cache.CheckedAt.IsZero() && now.Sub(cache.CheckedAt) >= 0 && now.Sub(cache.CheckedAt) < updateCheckInterval {
+		return false
+	}
+	return writeUpdateNoticeCache(path, updateNoticeCache{CheckedAt: now}) == nil
 }
 func stableVersion(v string) bool { return semver.IsValid(v) && semver.Prerelease(v) == "" }
 func readUpdateNoticeCache(path string) (updateNoticeCache, error) {
@@ -187,4 +174,28 @@ func hasReleaseAsset(r release) bool {
 		}
 	}
 	return false
+}
+
+func (a *application) offerUpgrade(ctx context.Context, current string, r release, p *binaryPlan) {
+	fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s. Update now? [Y/n] ", current, r.Tag)
+	if !a.ask("", true) {
+		return
+	}
+	installCtx, cancel := context.WithTimeout(ctx, a.opts.timeout)
+	defer cancel()
+	unlock, err := lock(installCtx, "setup")
+	if err == nil {
+		defer unlock()
+		actual, e := fileHash(p.target)
+		if e != nil || actual != p.prior {
+			err = fmt.Errorf("installation changed before update")
+		} else {
+			err = a.installRelease(installCtx, r, p)
+		}
+	}
+	if err == nil {
+		fmt.Fprintln(a.stderr, "Updated to "+r.Tag)
+	} else {
+		fmt.Fprintln(a.stderr, "Update failed:", err)
+	}
 }
