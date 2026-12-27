@@ -32,14 +32,11 @@ func (a *application) checkForUpdate(ctx context.Context, cmd *cobra.Command) {
 	if !stableVersion(current) {
 		return
 	}
-	managed := false
-	if plan, err := planInstall(false); err == nil {
-		managed = plan.managed && plan.source == ""
-	}
 	path, err := statePath("update-check.json")
 	if err != nil {
 		return
 	}
+	// atomicWrite below creates the cache directory; create it once for the lock.
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return
 	}
@@ -77,11 +74,13 @@ func (a *application) checkForUpdate(ctx context.Context, cmd *cobra.Command) {
 	if semver.Compare(current, release.Tag) >= 0 {
 		return
 	}
-	hint := "Run `context-dev update` to upgrade this managed install."
-	if !managed {
-		hint = "Use the package manager you installed with to upgrade."
+	// Install detection can hash the binary, so do it only after a newer release
+	// has been confirmed and immediately before rendering a notice.
+	hint := "Use the package manager you installed with to upgrade."
+	if plan, err := planInstall(false); err == nil && plan.managed && plan.source == "" {
+		hint = "Run context-dev update"
 	}
-	fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s\n%s Set CONTEXT_DEV_NO_UPDATE_NOTIFIER=1 to disable this notice.\n\n", a.version, release.Tag, hint)
+	fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s · %s\n", current, release.Tag, hint)
 }
 func stableVersion(v string) bool { return semver.IsValid(v) && semver.Prerelease(v) == "" }
 func readUpdateNoticeCache(path string) (updateNoticeCache, error) {
@@ -94,12 +93,9 @@ func readUpdateNoticeCache(path string) (updateNoticeCache, error) {
 	return c, err
 }
 func writeUpdateNoticeCache(path string, cache updateNoticeCache) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
 	b, err := json.Marshal(cache)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, b, 0600)
+	return atomicWrite(path, b, 0600)
 }

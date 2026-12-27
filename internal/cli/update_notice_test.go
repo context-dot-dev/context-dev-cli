@@ -25,7 +25,7 @@ func TestUpdateNoticeDailyInteractiveOnly(t *testing.T) {
 	var stderr bytes.Buffer
 	a.stderr = &stderr
 	a.checkForUpdate(context.Background(), command("version", "", 0, 0, nil))
-	if calls != 1 || !strings.Contains(stderr.String(), "Update available: 2.0.0 → v2.1.0") {
+	if calls != 1 || !strings.Contains(stderr.String(), "Update available: v2.0.0 → v2.1.0") {
 		t.Fatalf("unexpected first check: calls=%d output=%q", calls, stderr.String())
 	}
 	stderr.Reset()
