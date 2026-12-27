@@ -522,3 +522,7 @@ See [maintenance notes](docs/maintenance.md) for packaging and release tests. Te
 ## License
 
 The Context.dev CLI is open source under the [MIT License](LICENSE).
+
+### Update notifications
+
+When running in an interactive terminal, the CLI checks GitHub Releases at most once per day and prints an update recommendation to stderr only when a newer stable release is available. It never checks for JSON, JSONL, agent, piped, or CI output, and it does not affect command output or exit status. Set `CONTEXT_DEV_NO_UPDATE_NOTIFIER=1` to opt out. Run `context-dev update` to check the latest release and update a managed native install; package-managed installs should use their original package manager.
