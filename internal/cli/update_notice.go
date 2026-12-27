@@ -25,7 +25,16 @@ type updateNoticeCache struct {
 // checkForUpdate is best-effort. It never runs for machine output and gives the
 // request a tiny grace period; a slow network is silently deferred to tomorrow.
 func (a *application) checkForUpdate(ctx context.Context, cmd *cobra.Command) {
-	if !a.interactive || !a.terminal || a.opts.json || a.opts.lines || a.opts.agent || cmd == nil || cmd.Name() == "update" || a.version == "dev" || os.Getenv("CI") != "" || os.Getenv("CONTEXT_DEV_NO_UPDATE_NOTIFIER") != "" {
+	if !a.interactive || !a.terminal || cmd == nil || a.version == "dev" {
+		return
+	}
+	if a.opts.json || a.opts.lines || a.opts.agent || a.opts.dryRun {
+		return
+	}
+	if cmd.Name() == "update" || cmd.Name() == "uninstall" {
+		return
+	}
+	if os.Getenv("CI") != "" || os.Getenv("CONTEXT_DEV_NO_UPDATE_NOTIFIER") != "" {
 		return
 	}
 	current := "v" + strings.TrimPrefix(a.version, "v")
@@ -56,7 +65,7 @@ func (a *application) checkForUpdate(ctx context.Context, cmd *cobra.Command) {
 	if err := writeUpdateNoticeCache(path, updateNoticeCache{CheckedAt: now}); err != nil {
 		return
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	requestCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, latestRelease, nil)
 	if err != nil {

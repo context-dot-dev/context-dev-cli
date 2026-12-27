@@ -8,66 +8,89 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spf13/cobra"
 )
 
-func TestUpdateNoticeDailyInteractiveOnly(t *testing.T) {
-	_ = isolate(t)
-	a := testApp(t, nil)
-	a.version = "2.0.0"
-	a.interactive, a.terminal = true, true
-	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
-	a.now = func() time.Time { return now }
-	calls := 0
-	a.http.Transport = updateTransport(func(r *http.Request) (*http.Response, error) {
-		calls++
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"tag_name":"v2.1.0"}`)), Header: make(http.Header)}, nil
-	})
-	var stderr bytes.Buffer
-	a.stderr = &stderr
-	a.checkForUpdate(context.Background(), command("version", "", 0, 0, nil))
-	if calls != 1 || !strings.Contains(stderr.String(), "Update available: v2.0.0 → v2.1.0") {
-		t.Fatalf("unexpected first check: calls=%d output=%q", calls, stderr.String())
-	}
-	stderr.Reset()
-	a.checkForUpdate(context.Background(), command("version", "", 0, 0, nil))
-	if calls != 1 || stderr.Len() != 0 {
-		t.Fatalf("repeated check was not cached: calls=%d output=%q", calls, stderr.String())
-	}
-	now = now.Add(24 * time.Hour)
-	a.checkForUpdate(context.Background(), command("version", "", 0, 0, nil))
-	if calls != 2 {
-		t.Fatalf("next-day check did not run: %d", calls)
-	}
-}
-
-func TestUpdateNoticeSkipsMachineAndFailures(t *testing.T) {
-	_ = isolate(t)
-	a := testApp(t, nil)
-	a.version = "2.0.0"
-	a.interactive, a.terminal = false, false
-	calls := 0
-	a.http.Transport = updateTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, context.DeadlineExceeded })
-	a.checkForUpdate(context.Background(), command("version", "", 0, 0, nil))
-	if calls != 0 {
-		t.Fatal("machine output checked for updates")
-	}
-	a.interactive, a.terminal = true, true
-	a.checkForUpdate(context.Background(), command("version", "", 0, 0, nil))
-	if calls != 1 {
-		t.Fatal("interactive check did not run")
-	}
-}
-
-func TestUpdateNoticeSkipsCI(t *testing.T) {
+func noticeCmd() *cobra.Command { return command("version", "", 0, 0, nil) }
+func noticeApp(t *testing.T, version, latest string, calls *int) *application {
+	t.Helper()
 	isolate(t)
-	t.Setenv("CI", "true")
 	a := testApp(t, nil)
-	a.version = "2.0.0"
+	a.version = version
 	a.interactive, a.terminal = true, true
+	a.http.Transport = updateTransport(func(*http.Request) (*http.Response, error) {
+		*calls++
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"tag_name":"` + latest + `"}`)), Header: make(http.Header)}, nil
+	})
+	return a
+}
+func TestUpdateNoticeVersionOrdering(t *testing.T) {
+	cases := []struct {
+		current, latest string
+		want            bool
+	}{{"2.0.0", "v2.0.0", false}, {"2.1.0", "v2.0.0", false}, {"bogus", "v2.1.0", false}, {"2.0.0-beta.1", "v2.1.0", false}, {"2.9.0", "v2.10.0", true}, {"2.0.0", "v2.1.0-rc.1", false}}
+	for _, tc := range cases {
+		t.Run(tc.current+"/"+tc.latest, func(t *testing.T) {
+			calls := 0
+			a := noticeApp(t, tc.current, tc.latest, &calls)
+			var err bytes.Buffer
+			a.stderr = &err
+			a.checkForUpdate(context.Background(), noticeCmd())
+			if got := strings.Contains(err.String(), "Update available"); got != tc.want {
+				t.Fatalf("notice=%v output=%q", got, err.String())
+			}
+		})
+	}
+}
+func TestUpdateNoticeCacheAndFailure(t *testing.T) {
 	calls := 0
-	a.http.Transport = updateTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, nil })
-	a.checkForUpdate(context.Background(), command("version", "", 0, 0, nil))
-	if calls != 0 {
-		t.Fatal("CI checked for updates")
+	a := noticeApp(t, "2.0.0", "v2.1.0", &calls)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	a.now = func() time.Time { return now }
+	a.http.Transport = updateTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, context.DeadlineExceeded })
+	a.checkForUpdate(context.Background(), noticeCmd())
+	a.checkForUpdate(context.Background(), noticeCmd())
+	if calls != 1 {
+		t.Fatalf("failed lookup retried: %d", calls)
+	}
+	now = now.Add(24*time.Hour - time.Nanosecond)
+	a.checkForUpdate(context.Background(), noticeCmd())
+	if calls != 1 {
+		t.Fatal("checked before 24h")
+	}
+	now = now.Add(time.Nanosecond)
+	a.checkForUpdate(context.Background(), noticeCmd())
+	if calls != 2 {
+		t.Fatal("did not check at 24h")
+	}
+}
+func TestUpdateNoticeSkipsModes(t *testing.T) {
+	for _, name := range []string{"json", "agent", "dry-run", "optout", "ci", "update", "uninstall"} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			a := noticeApp(t, "2.0.0", "v2.1.0", &calls)
+			cmd := noticeCmd()
+			switch name {
+			case "json":
+				a.opts.json = true
+			case "agent":
+				a.opts.agent = true
+			case "dry-run":
+				a.opts.dryRun = true
+			case "optout":
+				t.Setenv("CONTEXT_DEV_NO_UPDATE_NOTIFIER", "1")
+			case "ci":
+				t.Setenv("CI", "1")
+			case "update":
+				cmd = command("update", "", 0, 0, nil)
+			case "uninstall":
+				cmd = command("uninstall", "", 0, 0, nil)
+			}
+			a.checkForUpdate(context.Background(), cmd)
+			if calls != 0 {
+				t.Fatalf("%s checked", name)
+			}
+		})
 	}
 }

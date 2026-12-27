@@ -235,7 +235,7 @@ func (a *application) update() *cobra.Command {
 		}
 		defer res.Body.Close()
 		var r release
-		if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&r) != nil || !stableVersion(r.Tag) {
+		if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&r) != nil || !semver.IsValid(r.Tag) {
 			return fmt.Errorf("could not verify the latest release")
 		}
 		current := "v" + strings.TrimPrefix(a.version, "v")
