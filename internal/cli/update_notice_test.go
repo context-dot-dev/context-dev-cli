@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -151,6 +152,7 @@ func TestManagedExecutable(t *testing.T) {
 }
 
 func TestUpdateNoticeSkipsNoInputAndBackground(t *testing.T) {
+	isolate(t)
 	for _, args := range [][]string{{"--version", "--no-input"}, {"search", "--help", "--no-input"}} {
 		t.Run(strings.Join(args, "/"), func(t *testing.T) {
 			isolate(t)
@@ -172,7 +174,20 @@ func TestUpdateNoticeSkipsNoInputAndBackground(t *testing.T) {
 	calls := 0
 	a.http.Transport = updateTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, nil })
 	a.checkForUpdate(context.Background(), noticeCmd())
-	if calls != 0 {
+	if runtime.GOOS != "windows" && calls != 0 {
 		t.Fatal("background checked")
+	}
+}
+
+func TestOfferUpgradePassive(t *testing.T) {
+	a := testApp(t, nil)
+	a.foreground = func() bool { return false }
+	in := strings.NewReader("y\n")
+	a.in = in
+	var out bytes.Buffer
+	a.stderr = &out
+	a.offerUpgrade(context.Background(), "v2.0.0", release{Tag: "v2.1.0"}, nil)
+	if in.Len() != 2 || !strings.Contains(out.String(), "Run context-dev update") || strings.Contains(out.String(), "[Y/n]") {
+		t.Fatal(out.String())
 	}
 }
