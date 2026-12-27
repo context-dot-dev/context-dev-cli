@@ -35,6 +35,9 @@ func (a *application) checkForUpdate(ctx context.Context, args []string) {
 	if err != nil {
 		return
 	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return
+	}
 	lock := flock.New(path + ".lock")
 	ok, err := lock.TryLock()
 	if err != nil || !ok {
