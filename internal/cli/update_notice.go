@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -68,7 +69,10 @@ func (a *application) checkForUpdate(ctx context.Context, cmd *cobra.Command) {
 	hint := "Use the package manager you installed with to upgrade."
 	if managedRunningBinary() {
 		p, e := planInstall(false)
-		if e == nil && p.managed && p.source == "" && hasReleaseAsset(release) {
+		if e == nil && p.managed && p.source == "" {
+			if !hasReleaseAsset(release) {
+				return
+			}
 			a.offerUpgrade(ctx, current, release, p)
 			return
 		}
@@ -178,7 +182,7 @@ func hasReleaseAsset(r release) bool {
 
 func (a *application) offerUpgrade(ctx context.Context, current string, r release, p *binaryPlan) {
 	fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s. Update now? [Y/n] ", current, r.Tag)
-	if !a.ask("", true) {
+	if !a.askUpdate(ctx) {
 		return
 	}
 	installCtx, cancel := context.WithTimeout(ctx, a.opts.timeout)
@@ -187,7 +191,8 @@ func (a *application) offerUpgrade(ctx context.Context, current string, r releas
 	if err == nil {
 		defer unlock()
 		actual, e := fileHash(p.target)
-		if e != nil || actual != p.prior {
+		marker, e2 := os.ReadFile(p.marker)
+		if e != nil || e2 != nil || actual != p.prior || string(marker) != p.prior {
 			err = fmt.Errorf("installation changed before update")
 		} else {
 			err = a.installRelease(installCtx, r, p)
@@ -197,5 +202,27 @@ func (a *application) offerUpgrade(ctx context.Context, current string, r releas
 		fmt.Fprintln(a.stderr, "Updated to "+r.Tag)
 	} else {
 		fmt.Fprintln(a.stderr, "Update failed:", err)
+	}
+}
+func (a *application) askUpdate(ctx context.Context) bool {
+	type result struct {
+		line string
+		err  error
+	}
+	ch := make(chan result, 1)
+	in := a.in
+	go func() { line, err := bufio.NewReader(in).ReadString('\n'); ch <- result{line, err} }()
+	select {
+	case <-ctx.Done():
+		return false
+	case r := <-ch:
+		if r.err != nil || !strings.HasSuffix(r.line, "\n") {
+			return false
+		}
+		switch strings.ToLower(strings.TrimSpace(r.line)) {
+		case "", "y", "yes":
+			return true
+		}
+		return false
 	}
 }

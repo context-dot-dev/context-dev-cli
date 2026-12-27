@@ -73,3 +73,28 @@ func TestUpdatePrompt(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdatePromptSafety(t *testing.T) {
+	t.Run("partial and canceled do not download", func(t *testing.T) {
+		home := isolate(t)
+		target := filepath.Join(home, ".local", "bin", "context-dev")
+		writeTestFile(t, target, "old")
+		marker, _ := statePath("binary.sha256")
+		writeTestFile(t, marker, digest([]byte("old")))
+		p := &binaryPlan{target: target, marker: marker, prior: digest([]byte("old")), managed: true}
+		a := testApp(t, nil)
+		a.interactive = true
+		a.opts.timeout = time.Second
+		calls := 0
+		a.http.Transport = updateTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, nil })
+		a.in = strings.NewReader("y")
+		a.offerUpgrade(context.Background(), "v2.0.0", release{Tag: "v2.1.0"}, p)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		a.in = strings.NewReader("\n")
+		a.offerUpgrade(ctx, "v2.0.0", release{Tag: "v2.1.0"}, p)
+		if calls != 0 || textFile(t, target) != "old" {
+			t.Fatal("unsafe prompt installed")
+		}
+	})
+}
