@@ -181,6 +181,9 @@ func hasReleaseAsset(r release) bool {
 }
 
 func (a *application) offerUpgrade(ctx context.Context, current string, r release, p *binaryPlan) {
+	if !a.foreground() {
+		return
+	}
 	fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s. Update now? [Y/n] ", current, r.Tag)
 	if !a.foreground() || !a.askUpdate(ctx) {
 		return
