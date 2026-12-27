@@ -107,3 +107,20 @@ func TestUpdateNoticeSkipsSchemaExecute(t *testing.T) {
 		t.Fatal("schema checked for updates")
 	}
 }
+
+func TestUpdateNoticeSkipsCompletionChildrenExecute(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh"} {
+		t.Run(shell, func(t *testing.T) {
+			isolate(t)
+			a := testApp(t, nil)
+			a.version = "2.0.0"
+			a.interactive, a.terminal = true, true
+			calls := 0
+			a.http.Transport = updateTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, nil })
+			invoke(t, a, 0, "completion", shell)
+			if calls != 0 {
+				t.Fatalf("completion %s checked", shell)
+			}
+		})
+	}
+}

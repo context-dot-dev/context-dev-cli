@@ -110,7 +110,11 @@ func writeUpdateNoticeCache(path string, cache updateNoticeCache) error {
 }
 
 func machineCommand(cmd *cobra.Command) bool {
-	switch cmd.Name() {
+	top := cmd
+	for top.Parent() != nil && top.Parent().Parent() != nil {
+		top = top.Parent()
+	}
+	switch top.Name() {
 	case "update", "uninstall", "schema", "completion", "__complete", "mcp":
 		return true
 	}
