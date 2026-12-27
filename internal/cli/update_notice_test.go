@@ -94,3 +94,16 @@ func TestUpdateNoticeSkipsModes(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateNoticeSkipsSchemaExecute(t *testing.T) {
+	isolate(t)
+	a := testApp(t, nil)
+	a.version = "2.0.0"
+	a.interactive, a.terminal = true, true
+	calls := 0
+	a.http.Transport = updateTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, nil })
+	invoke(t, a, 0, "schema")
+	if calls != 0 {
+		t.Fatal("schema checked for updates")
+	}
+}

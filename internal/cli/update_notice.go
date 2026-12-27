@@ -31,7 +31,7 @@ func (a *application) checkForUpdate(ctx context.Context, cmd *cobra.Command) {
 	if a.opts.json || a.opts.lines || a.opts.agent || a.opts.dryRun {
 		return
 	}
-	if cmd.Name() == "update" || cmd.Name() == "uninstall" {
+	if machineCommand(cmd) {
 		return
 	}
 	if os.Getenv("CI") != "" || os.Getenv("CONTEXT_DEV_NO_UPDATE_NOTIFIER") != "" {
@@ -86,7 +86,7 @@ func (a *application) checkForUpdate(ctx context.Context, cmd *cobra.Command) {
 	// Install detection can hash the binary, so do it only after a newer release
 	// has been confirmed and immediately before rendering a notice.
 	hint := "Use the package manager you installed with to upgrade."
-	if plan, err := planInstall(false); err == nil && plan.managed && plan.source == "" {
+	if managedRunningBinary() {
 		hint = "Run context-dev update"
 	}
 	fmt.Fprintf(a.stderr, "\nUpdate available: %s → %s · %s\n", current, release.Tag, hint)
@@ -107,4 +107,40 @@ func writeUpdateNoticeCache(path string, cache updateNoticeCache) error {
 		return err
 	}
 	return atomicWrite(path, b, 0600)
+}
+
+func machineCommand(cmd *cobra.Command) bool {
+	switch cmd.Name() {
+	case "update", "uninstall", "schema", "completion", "__complete", "mcp":
+		return true
+	}
+	return false
+}
+func managedRunningBinary() bool {
+	target, err := nativePath()
+	if err != nil {
+		return false
+	}
+	source, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	target, err = filepath.EvalSymlinks(target)
+	if err != nil {
+		return false
+	}
+	source, err = filepath.EvalSymlinks(source)
+	if err != nil || source != target {
+		return false
+	}
+	marker, err := statePath("binary.sha256")
+	if err != nil {
+		return false
+	}
+	expected, err := os.ReadFile(marker)
+	if err != nil {
+		return false
+	}
+	actual, err := fileHash(target)
+	return err == nil && string(expected) == actual
 }
