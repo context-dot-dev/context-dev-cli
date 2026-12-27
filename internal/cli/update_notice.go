@@ -129,16 +129,24 @@ func managedRunningBinary() bool {
 	if err != nil {
 		return false
 	}
+	marker, err := statePath("binary.sha256")
+	if err != nil {
+		return false
+	}
+	return managedExecutable(source, target, marker)
+}
+
+func managedExecutable(source, target, marker string) bool {
+	info, err := os.Lstat(target)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
 	target, err = filepath.EvalSymlinks(target)
 	if err != nil {
 		return false
 	}
 	source, err = filepath.EvalSymlinks(source)
 	if err != nil || source != target {
-		return false
-	}
-	marker, err := statePath("binary.sha256")
-	if err != nil {
 		return false
 	}
 	expected, err := os.ReadFile(marker)

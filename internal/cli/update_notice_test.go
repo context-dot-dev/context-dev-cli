@@ -5,6 +5,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -122,5 +124,28 @@ func TestUpdateNoticeSkipsCompletionChildrenExecute(t *testing.T) {
 				t.Fatalf("completion %s checked", shell)
 			}
 		})
+	}
+}
+
+func TestManagedExecutable(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "context-dev")
+	marker := filepath.Join(dir, "binary.sha256")
+	writeTestFile(t, target, "managed")
+	writeTestFile(t, marker, digest([]byte("managed")))
+	if !managedExecutable(target, target, marker) {
+		t.Fatal("regular managed target rejected")
+	}
+	copy := filepath.Join(dir, "copy")
+	writeTestFile(t, copy, "managed")
+	if managedExecutable(copy, target, marker) {
+		t.Fatal("identical external copy accepted")
+	}
+	if managedExecutable(target, target, filepath.Join(dir, "missing")) {
+		t.Fatal("missing marker accepted")
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err == nil && managedExecutable(link, link, marker) {
+		t.Fatal("symlinked managed target accepted")
 	}
 }
