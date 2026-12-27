@@ -96,8 +96,10 @@ func (a *application) execute(ctx context.Context, args []string) int {
 	root.SetErr(a.stderr)
 	root.SetArgs(args)
 	cmd, err := root.ExecuteContextC(ctx)
-	// Run after the command so the notice cannot affect its output or exit code.
-	a.checkForUpdate(ctx, args)
+	// Run only after success so errors remain focused.
+	if err == nil {
+		a.checkForUpdate(ctx, args)
+	}
 	if err == nil {
 		return 0
 	}

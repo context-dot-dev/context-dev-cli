@@ -12,6 +12,7 @@ import (
 
 func TestUpdateNoticeDailyInteractiveOnly(t *testing.T) {
 	isolate(t)
+	t.Setenv("CONTEXT_DEV_UPDATE_NOTIFIER_TEST", "1")
 	a := testApp(t, nil)
 	a.version = "2.0.0"
 	a.interactive, a.terminal = true, true
@@ -42,6 +43,7 @@ func TestUpdateNoticeDailyInteractiveOnly(t *testing.T) {
 
 func TestUpdateNoticeSkipsMachineAndFailures(t *testing.T) {
 	isolate(t)
+	t.Setenv("CONTEXT_DEV_UPDATE_NOTIFIER_TEST", "1")
 	a := testApp(t, nil)
 	a.version = "2.0.0"
 	a.interactive, a.terminal = false, false
