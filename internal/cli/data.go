@@ -415,7 +415,7 @@ func (a *application) scrape() *cobra.Command {
 	f.BoolVar(&allowPartial, "allow-partial-formats", false, "Keep supported keyless outputs when other formats require a key (automatic with --agent)")
 	f.BoolVar(&stdin, "stdin", false, "Read up to 500 public URLs, one per line. Defaults to JSONL")
 	f.StringVar(&browserProfile, "browser-profile", "", "Saved website profile ID for one HTTPS URL (API key only)")
-	f.StringSliceVarP(&formats, "format", "f", nil, "markdown (default), html, screenshot, images, bytes, json, highlights, product, parse, network, changes")
+	f.StringSliceVarP(&formats, "format", "f", nil, "markdown (default), html, screenshot, images, bytes, json, highlights, product, parse, network, changes, transcript (YouTube, signed-in only)")
 	f.StringVar(&focus, "focus", "", "Extract passages relevant to this question")
 	f.StringVar(&schema, "schema", "", "JSON Schema for structured extraction, inline or @file")
 	f.StringVar(&parser, "parser", "", "Prebuilt parser name")

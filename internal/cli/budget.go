@@ -175,7 +175,7 @@ func scrapePrice(p object, n int) price {
 			per++
 		case "json":
 			per += 4
-		case "bytes", "changes", "html", "images", "markdown", "parse", "screenshot":
+		case "bytes", "changes", "html", "images", "markdown", "parse", "screenshot", "transcript":
 		default:
 			return price{unbounded: "Unknown scrape format."}
 		}

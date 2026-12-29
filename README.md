@@ -233,6 +233,7 @@ Actions add 1 credit per page and need pay as you go or a subscription. If a ste
 context-dev scrape example.com --format html --anonymous -o page.html
 context-dev scrape example.com --full-page -o page.png
 context-dev scrape example.com --format markdown,images --json
+context-dev scrape 'https://www.youtube.com/watch?v=jNQXAC9IVRw' --format transcript --json
 ```
 
 Use a new filename each time. The CLI won't overwrite an existing file.

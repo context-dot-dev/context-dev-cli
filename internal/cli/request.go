@@ -284,7 +284,7 @@ func mixedScrape(formats object) bool {
 	if !basic {
 		return false
 	}
-	for _, name := range []string{"screenshot", "images", "bytes", "json", "highlights", "product"} {
+	for _, name := range []string{"screenshot", "images", "bytes", "json", "highlights", "product", "transcript"} {
 		if formats[name] == true {
 			return true
 		}
@@ -309,7 +309,7 @@ func keyless(name string, p object) bool {
 			}
 			switch k {
 			case "html", "markdown", "parse":
-			case "screenshot", "images", "bytes", "json", "highlights", "product":
+			case "screenshot", "images", "bytes", "json", "highlights", "product", "transcript":
 				if !partial {
 					return false
 				}
