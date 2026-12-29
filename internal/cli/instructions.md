@@ -24,33 +24,18 @@ Use the context-web skill for research and context-build for app development. Se
 
 ## Access with an account
 
-Do not start sign-in if the user only asked for a search or a page read, or if they declined an account.
+Start sign-in only when the user asked for setup or an account. Skip it for a single search or page read, or if they declined an account.
 
-When the user asks for local CLI setup or an account, check `context-dev whoami` first. It reports the credential source, not whether the service accepts it. Skip sign-in if credentials are present unless the service rejects them or the user requests a grant change.
+1. Run `context-dev whoami`. If it shows an account or an environment key, skip sign-in. Continue only if it says anonymous.
+2. Tell the user their browser will open so they can sign up or sign in, and that they approve access there.
+3. Run `context-dev login` yourself, without `--agent` or `--json`. Run one sign-in at a time and allow up to five minutes. Never enter credentials or approve for the user.
+4. After approval, run `context-dev whoami` again and tell the user which account is connected.
 
-The examples use the default profile. For a named profile, substitute its approved name everywhere, including the initial check, sign-in, fallback, verification and subsequent requests. For example, pair `context-dev login --profile work` with `context-dev whoami --profile work --json`.
+If the browser does not open, share the full link if the CLI prints one. Otherwise, stop the command and wait for it to end, then run `context-dev login --no-open` and share the full link. The user must open it on the same computer while the command is running. If the user declines or time runs out, stop and tell them no account was connected.
 
-Choose the next step from the credential check:
+This covers a first sign-in with the default profile. For named profiles, extra permissions, a rejected login or a different account, stop and ask the user what they want.
 
-- On "Account changed" or unclear ownership, stop. Never infer a missing profile from `AUTH_REQUIRED` alone.
-- If anonymous or explicitly told "Profile not found", proceed with authorized sign-in.
-- For an existing profile, a rejected login or refresh (`OAUTH_REJECTED`) does not mean the profile is missing. For a rejected credential or an approved scope change, confirm the intended organization and grants with the user. Proceed with sign-in for the same profile only with explicit approval to reauthorize it. Never overwrite an existing login without approval.
-- For other lookup errors, stop and ask the user to resolve the issue.
-
-1. First tell the user their browser will open so they can sign up or sign in and approve Context.dev CLI. Never enter credentials or approve for them. Before starting, agree on the profile, organization and exact grants. Explain that approval can replace the saved login. Basic login requests `profile` and `data:execute`. Extra-access flags can retain previous grants even when a failed refresh hides them. Usage includes access to organization request logs. Tell the user to select and verify the approved organization and permissions in the browser. Cancel rather than approve if anything is wrong, unclear, missing or unexpected.
-2. Run `context-dev login` yourself, without `--agent` or `--json`. Run only one sign-in at a time. Wait up to about five minutes for the user to approve.
-3. Browser denial is not a launch failure. Stop on denial, cancellation or expiration. `LOGIN_TIMEOUT` alone cannot distinguish timeout from cancellation. Only if the browser did not open and login is still running, share the full sign-in link from live stderr immediately for the user to open on the same computer. If no link is available, cancel the first attempt and wait for it to end. Ask for fresh approval before any fallback. Only after approval, run `context-dev login --no-open` with the same approved options and share its link immediately. If you cannot stream stderr, have the user run that fallback in a local terminal instead. Never share an expired link.
-4. After approval, check `context-dev whoami` with the exact profile used for login. For default, run `context-dev whoami --profile default --json` to verify the saved organization and granted scopes before any retry. Stop if the check fails, the organization is unclear or mismatched, or granted scopes differ from the approved set. Never retry a cancelled or denied sign-in without fresh approval.
-
-### Existing accounts and extra access
-
-- If the service rejects an environment key, stop. Never change it yourself or retry under another account automatically. For API-key-only operations, ask the user to replace the key and restart the agent with the new environment.
-- If the user authorizes switching to OAuth, check the selected profile explicitly to bypass the inherited key, for example `context-dev whoami --profile default --json`. Confirm the organization and scopes with the user. For a missing profile, agree on the intended organization and access before sign-in. For an existing profile, stop if the organization is wrong or unclear. Keep passing `--profile default` on subsequent requests for the approved default account. Get separate approval before writes or paid requests.
-- Plain login resets extra grants. Before sign-in, check `context-dev login --help` and the operation's login hint. For usage, batches or monitors, request the needed access with user approval, for example `context-dev login --usage --profile default` for usage. Review existing grants before replacing them. Keep the approved profile and grant flags on any fallback.
-
-For remote machines and apps, use an API key instead. Follow https://www.context.dev/auth.md. Check for CONTEXT_DEV_API_KEY without reading the file with `context-dev env --dry-run --json`.
-
-{{key}}
+For apps, CI and remote machines, use an API key through https://www.context.dev/auth.md instead. Check for CONTEXT_DEV_API_KEY without reading the file with `context-dev env --dry-run --json`. {{key}}
 
 ## Next steps
 

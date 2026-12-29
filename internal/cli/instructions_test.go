@@ -35,30 +35,10 @@ func TestInstructionsOffline(t *testing.T) {
 func TestInstructionsSignIn(t *testing.T) {
 	plain, _ := invoke(t, testApp(t, nil), 0, "instructions")
 	for _, phrase := range []string{
-		"only asked for a search or a page read", "declined an account",
-		"reports the credential source", "unless the service rejects them",
-		"For API-key-only operations, ask the user to replace the key",
-		"Keep passing `--profile default` on subsequent requests",
-		"Confirm the organization and scopes with the user", "Plain login resets extra grants",
-		"context-dev login --usage --profile default", "same approved options",
-		"their browser will open so they can sign up or sign in and approve",
-		"Never enter credentials or approve for them",
-		"select and verify the approved organization and permissions in the browser",
-		"Cancel rather than approve", "Extra-access flags can retain previous grants",
-		"granted scopes differ from the approved set",
-		"Run `context-dev login` yourself, without `--agent` or `--json`",
-		"one sign-in at a time", "up to about five minutes",
-		"Browser denial is not a launch failure", "Ask for fresh approval before any fallback",
-		"cancel the first attempt", "wait for it to end", "context-dev login --no-open",
-		"share the full sign-in link from live stderr immediately", "same computer",
-		"cannot stream stderr", "local terminal",
-		"After approval, check `context-dev whoami`", "context-dev whoami --profile default --json",
-		"Profile not found", "proceed with authorized sign-in", "Account changed",
-		"Never infer a missing profile from `AUTH_REQUIRED` alone",
-		"OAUTH_REJECTED", "an approved scope change", "same profile only with explicit approval",
-		"exact profile used for login", "context-dev whoami --profile work --json",
-		"verify the saved organization and granted scopes before any retry",
-		"For remote machines and apps, use an API key", "https://www.context.dev/auth.md",
+		"only when the user asked for setup or an account", "declined an account",
+		"their browser will open", "Run `context-dev login` yourself, without `--agent` or `--json`",
+		"Never enter credentials or approve for the user", "context-dev login --no-open",
+		"run `context-dev whoami` again", "first sign-in with the default profile",
 	} {
 		if !strings.Contains(plain, phrase) {
 			t.Errorf("missing sign-in guidance: %s", phrase)
