@@ -24,9 +24,16 @@ Use the context-web skill for research and context-build for app development. Se
 
 ## Access with an account
 
-For CLI access, have the user run `context-dev login` in their terminal. It opens a browser for approval and waits about five minutes. It refuses `--agent` and `--json`. Never sign in on someone's behalf.
+Do not start sign-in if the user only asked for a search or a page read, or if they declined an account.
 
-For server-side apps, see https://www.context.dev/auth.md for API keys. Check for CONTEXT_DEV_API_KEY without reading the file with `context-dev env --dry-run --json`.
+For local CLI setup or an account the user requested, check `context-dev whoami` first. Skip sign-in if credentials already work. Otherwise:
+
+1. First tell the user their browser will open so they can sign up or sign in and approve Context.dev CLI. Never enter credentials or approve for them.
+2. Run `context-dev login` yourself, without `--agent` or `--json`. Run only one sign-in at a time. Wait up to about five minutes for the user to approve.
+3. If the browser does not open, wait for the command to end. Then run `context-dev login --no-open` and share the full sign-in link for the user to open on the same computer.
+4. After approval, confirm the account with `context-dev whoami`.
+
+For remote machines and apps, use an API key instead. Follow https://www.context.dev/auth.md. Check for CONTEXT_DEV_API_KEY without reading the file with `context-dev env --dry-run --json`.
 
 {{key}}
 

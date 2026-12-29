@@ -32,6 +32,26 @@ func TestInstructionsOffline(t *testing.T) {
 	}
 }
 
+func TestInstructionsSignIn(t *testing.T) {
+	plain, _ := invoke(t, testApp(t, nil), 0, "instructions")
+	for _, phrase := range []string{
+		"only asked for a search or a page read", "declined an account",
+		"Skip sign-in if credentials already work",
+		"their browser will open so they can sign up or sign in and approve",
+		"Never enter credentials or approve for them",
+		"Run `context-dev login` yourself, without `--agent` or `--json`",
+		"one sign-in at a time", "up to about five minutes",
+		"wait for the command to end", "context-dev login --no-open",
+		"share the full sign-in link", "same computer",
+		"After approval, confirm the account with `context-dev whoami`",
+		"For remote machines and apps, use an API key", "https://www.context.dev/auth.md",
+	} {
+		if !strings.Contains(plain, phrase) {
+			t.Errorf("missing sign-in guidance: %s", phrase)
+		}
+	}
+}
+
 func TestInstructionsReferences(t *testing.T) {
 	a := testApp(t, nil)
 	help, _ := invoke(t, a, 0, "--help")
