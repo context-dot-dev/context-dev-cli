@@ -51,6 +51,7 @@ func TestInstructionsSignIn(t *testing.T) {
 		"After approval, check `context-dev whoami`", "context-dev whoami --profile default --json",
 		"Profile not found", "proceed with authorized sign-in", "Account changed",
 		"Never infer a missing profile from `AUTH_REQUIRED` alone",
+		"OAUTH_REJECTED", "an approved scope change", "same profile only with explicit approval",
 		"exact profile used for login", "context-dev whoami --profile work --json",
 		"verify the saved organization and granted scopes before any retry",
 		"For remote machines and apps, use an API key", "https://www.context.dev/auth.md",

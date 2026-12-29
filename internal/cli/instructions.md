@@ -30,7 +30,12 @@ When the user asks for local CLI setup or an account, check `context-dev whoami`
 
 The examples use the default profile. For a named profile, substitute its approved name everywhere, including the initial check, sign-in, fallback, verification and subsequent requests. For example, pair `context-dev login --profile work` with `context-dev whoami --profile work --json`.
 
-If anonymous or explicitly told "Profile not found", proceed with authorized sign-in. Never infer a missing profile from `AUTH_REQUIRED` alone. On "Account changed", other lookup errors or unclear ownership, stop and ask the user to resolve the issue. Never overwrite an existing login without approval.
+Choose the next step from the credential check:
+
+- On "Account changed" or unclear ownership, stop. Never infer a missing profile from `AUTH_REQUIRED` alone.
+- If anonymous or explicitly told "Profile not found", proceed with authorized sign-in.
+- For an existing profile, a rejected login or refresh (`OAUTH_REJECTED`) does not mean the profile is missing. For a rejected credential or an approved scope change, confirm the intended organization and grants with the user. Proceed with sign-in for the same profile only with explicit approval to reauthorize it. Never overwrite an existing login without approval.
+- For other lookup errors, stop and ask the user to resolve the issue.
 
 1. First tell the user their browser will open so they can sign up or sign in and approve Context.dev CLI. Never enter credentials or approve for them.
 2. Run `context-dev login` yourself, without `--agent` or `--json`. Run only one sign-in at a time. Wait up to about five minutes for the user to approve.
