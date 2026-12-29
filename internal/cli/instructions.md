@@ -26,12 +26,14 @@ Use the context-web skill for research and context-build for app development. Se
 
 Do not start sign-in if the user only asked for a search or a page read, or if they declined an account.
 
-For local CLI setup or an account the user requested, check `context-dev whoami` first. Skip sign-in if credentials already work. Otherwise:
+When the user asks for local CLI setup or an account, check `context-dev whoami` first. It reports the credential source, not whether the service accepts it. Skip sign-in if credentials are present unless the service rejects them. If an environment key is rejected, tell the user to replace it or unset it before switching to browser login. Never change their key yourself.
+
+If anonymous or the saved login was rejected:
 
 1. First tell the user their browser will open so they can sign up or sign in and approve Context.dev CLI. Never enter credentials or approve for them.
 2. Run `context-dev login` yourself, without `--agent` or `--json`. Run only one sign-in at a time. Wait up to about five minutes for the user to approve.
-3. If the browser does not open, wait for the command to end. Then run `context-dev login --no-open` and share the full sign-in link for the user to open on the same computer.
-4. After approval, confirm the account with `context-dev whoami`.
+3. If the browser does not open, share the full sign-in link from live stderr immediately. The user must open it on the same computer while login is running. If no link appears, cancel the first attempt and wait for it to end. Run `context-dev login --no-open` and share its link immediately. If you cannot stream stderr, have the user run that fallback in a local terminal instead. Never share an expired link.
+4. After approval, check `context-dev whoami`. An environment key takes precedence. Use `context-dev whoami --profile default` to check the saved login directly.
 
 For remote machines and apps, use an API key instead. Follow https://www.context.dev/auth.md. Check for CONTEXT_DEV_API_KEY without reading the file with `context-dev env --dry-run --json`.
 

@@ -36,14 +36,15 @@ func TestInstructionsSignIn(t *testing.T) {
 	plain, _ := invoke(t, testApp(t, nil), 0, "instructions")
 	for _, phrase := range []string{
 		"only asked for a search or a page read", "declined an account",
-		"Skip sign-in if credentials already work",
+		"reports the credential source", "unless the service rejects them",
 		"their browser will open so they can sign up or sign in and approve",
 		"Never enter credentials or approve for them",
 		"Run `context-dev login` yourself, without `--agent` or `--json`",
 		"one sign-in at a time", "up to about five minutes",
-		"wait for the command to end", "context-dev login --no-open",
-		"share the full sign-in link", "same computer",
-		"After approval, confirm the account with `context-dev whoami`",
+		"cancel the first attempt", "wait for it to end", "context-dev login --no-open",
+		"share the full sign-in link from live stderr immediately", "same computer",
+		"cannot stream stderr", "local terminal",
+		"After approval, check `context-dev whoami`", "context-dev whoami --profile default",
 		"For remote machines and apps, use an API key", "https://www.context.dev/auth.md",
 	} {
 		if !strings.Contains(plain, phrase) {
