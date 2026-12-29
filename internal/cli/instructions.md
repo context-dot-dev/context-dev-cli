@@ -18,7 +18,7 @@ For example, try `context-dev scrape https://example.com --dry-run --max-credits
 
 ## Connect a coding agent
 
-Preview with `context-dev init --client codex --dry-run`. After approval, use `context-dev init --client codex --yes --offline` to install and configure without prompts. Replace codex with the chosen client from `context-dev init --help`.
+Preview with `context-dev init --client codex --dry-run`. After approval, use `context-dev init --client codex --yes --offline --no-input` to install and configure without prompts. Replace codex with the chosen client from `context-dev init --help`.
 
 Use the context-web skill for research and context-build for app development. See `context-dev setup build --help` for the build skill. For a client that uses local MCP tools, see `context-dev setup mcp --help`. Other options include the Claude and ChatGPT listings, SDKs, REST, AgentID and Logo Link. See https://www.context.dev/llms.txt for guides.
 

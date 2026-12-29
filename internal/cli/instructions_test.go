@@ -14,7 +14,7 @@ func TestInstructionsOffline(t *testing.T) {
 	if len(plain) >= 8000 || stderr != "" || strings.Contains(plain, "{{") {
 		t.Fatalf("unexpected guide: %d bytes, stderr %q", len(plain), stderr)
 	}
-	for _, phrase := range []string{"# Context.dev", "A preview does not reserve credits", "Never ask for a key in chat"} {
+	for _, phrase := range []string{"# Context.dev", "init --client codex --yes --offline --no-input", "A preview does not reserve credits", "Never ask for a key in chat"} {
 		if !strings.Contains(plain, phrase) {
 			t.Errorf("missing guidance: %s", phrase)
 		}
