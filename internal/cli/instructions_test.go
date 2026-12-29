@@ -48,6 +48,7 @@ func TestInstructionsSignIn(t *testing.T) {
 		"granted scopes differ from the approved set",
 		"Run `context-dev login` yourself, without `--agent` or `--json`",
 		"one sign-in at a time", "up to about five minutes",
+		"Browser denial is not a launch failure", "Ask for fresh approval before any fallback",
 		"cancel the first attempt", "wait for it to end", "context-dev login --no-open",
 		"share the full sign-in link from live stderr immediately", "same computer",
 		"cannot stream stderr", "local terminal",
