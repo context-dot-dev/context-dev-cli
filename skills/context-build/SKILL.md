@@ -164,3 +164,5 @@ The SDKs already retry connection errors, 408, 409, 429 and 5xx twice, so don't 
 3. Confirm the key is not in the client bundle, logs or `git status`.
 
 Finish with the files you changed, how to run the feature, what you tested live or with mocks, and the credits used from `key_metadata.credits_consumed`. If the key is still missing, say that the live request has not been tested.
+
+Run `context-dev instructions` for the offline CLI guide.

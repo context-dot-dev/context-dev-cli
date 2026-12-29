@@ -12,6 +12,8 @@ Choose a command by the work you want to do. The CLI uses unified API operations
 
 ## Workflow reference
 
+Run `context-dev instructions` to read the bundled Markdown agent guide offline. It needs no credentials and skips update checks. With `--agent`, `--json` or `--jsonl` it returns one JSON object with `version: 1` and an `instructions` string.
+
 These commands join the v2.0 commands in v2.1. Run `context-dev help --all` for the complete inventory, `context-dev COMMAND --help` for flags or `context-dev schema COMMAND [ACTION]` for the bundled API contract. For commands that take different numbers of IDs, the schema lists the variants.
 
 | Goal | Command after `context-dev` |
