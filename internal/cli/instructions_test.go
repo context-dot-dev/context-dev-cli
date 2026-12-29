@@ -48,7 +48,9 @@ func TestInstructionsSignIn(t *testing.T) {
 		"cancel the first attempt", "wait for it to end", "context-dev login --no-open",
 		"share the full sign-in link from live stderr immediately", "same computer",
 		"cannot stream stderr", "local terminal",
-		"After approval, check `context-dev whoami`", "context-dev whoami --profile default",
+		"After approval, check `context-dev whoami`", "context-dev whoami --profile default --json",
+		"default profile is missing (`AUTH_REQUIRED`)", "proceed with authorized sign-in",
+		"verify the saved organization and granted scopes before any retry",
 		"For remote machines and apps, use an API key", "https://www.context.dev/auth.md",
 	} {
 		if !strings.Contains(plain, phrase) {

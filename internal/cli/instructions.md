@@ -30,14 +30,14 @@ When the user asks for local CLI setup or an account, check `context-dev whoami`
 
 If the service rejects an environment key, stop. Never change it yourself or retry under another account automatically. For API-key-only operations, ask the user to replace the key and restart the agent with the new environment. Changing another terminal does not update the agent's environment.
 
-If the user authorizes switching to OAuth for a supported operation, check `context-dev whoami --profile default --json` to bypass the inherited key. Confirm the organization and scopes with the user before using a saved or new login. If the organization is wrong or unclear, stop. Keep passing `--profile default` on subsequent requests for that approved account. Get separate approval before writes or paid requests.
+If the user authorizes switching to OAuth for a supported operation, check `context-dev whoami --profile default --json` to bypass the inherited key. Confirm the organization and scopes with the user. If the default profile is missing (`AUTH_REQUIRED`), there is no saved organization to compare. Confirm the intended organization and requested access, then proceed with authorized sign-in below. For an existing profile, stop if the reported organization is wrong or unclear. Keep passing `--profile default` on subsequent requests for that approved account. Get separate approval before writes or paid requests.
 
 For authorized local setup, start sign-in only if anonymous, the default login is missing or rejected, or the user approved a scope change. Plain login resets extra grants. Check `context-dev login --help` and the operation's login hint first. For usage, batches or monitors, request the needed access with user approval, for example `context-dev login --usage --profile default` for usage. Review any existing grants before replacing them. Keep the approved profile and grant flags throughout these steps:
 
 1. First tell the user their browser will open so they can sign up or sign in and approve Context.dev CLI. Never enter credentials or approve for them.
 2. Run `context-dev login` yourself, without `--agent` or `--json`. Run only one sign-in at a time. Wait up to about five minutes for the user to approve.
 3. If the browser does not open, share the full sign-in link from live stderr immediately. The user must open it on the same computer while login is running. If no link appears, cancel the first attempt and wait for it to end. Run `context-dev login --no-open` with the same approved options and share its link immediately. If you cannot stream stderr, have the user run that fallback in a local terminal instead. Never share an expired link.
-4. After approval, check `context-dev whoami`. An environment key takes precedence. Use `context-dev whoami --profile default` to check the saved login directly.
+4. After approval, check `context-dev whoami`. An environment key takes precedence. Run `context-dev whoami --profile default --json` again to verify the saved organization and granted scopes before any retry. Stop if the check fails, the organization is unclear or mismatched, or required access is missing.
 
 For remote machines and apps, use an API key instead. Follow https://www.context.dev/auth.md. Check for CONTEXT_DEV_API_KEY without reading the file with `context-dev env --dry-run --json`.
 
