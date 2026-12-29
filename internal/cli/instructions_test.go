@@ -37,6 +37,8 @@ func TestInstructionsSignIn(t *testing.T) {
 	for _, phrase := range []string{
 		"only asked for a search or a page read", "declined an account",
 		"reports the credential source", "unless the service rejects them",
+		"For API-key-only operations, ask the user to replace the key",
+		"Keep passing `--profile default` on subsequent requests",
 		"their browser will open so they can sign up or sign in and approve",
 		"Never enter credentials or approve for them",
 		"Run `context-dev login` yourself, without `--agent` or `--json`",

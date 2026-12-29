@@ -26,9 +26,11 @@ Use the context-web skill for research and context-build for app development. Se
 
 Do not start sign-in if the user only asked for a search or a page read, or if they declined an account.
 
-When the user asks for local CLI setup or an account, check `context-dev whoami` first. It reports the credential source, not whether the service accepts it. Skip sign-in if credentials are present unless the service rejects them. If an environment key is rejected, tell the user to replace it or unset it before switching to browser login. Never change their key yourself.
+When the user asks for local CLI setup or an account, check `context-dev whoami` first. It reports the credential source, not whether the service accepts it. Skip sign-in if credentials are present unless the service rejects them.
 
-If anonymous or the saved login was rejected:
+If the service rejects an environment key, never change it yourself. For API-key-only operations, ask the user to replace the key and restart the agent with the new environment. For operations that accept OAuth, check `context-dev whoami --profile default` to bypass the inherited key. Use the saved login if available. Keep passing `--profile default` on subsequent requests, including after a new login. Changing another terminal does not update the agent's environment.
+
+For authorized local setup, if anonymous or the default login is missing or rejected:
 
 1. First tell the user their browser will open so they can sign up or sign in and approve Context.dev CLI. Never enter credentials or approve for them.
 2. Run `context-dev login` yourself, without `--agent` or `--json`. Run only one sign-in at a time. Wait up to about five minutes for the user to approve.
