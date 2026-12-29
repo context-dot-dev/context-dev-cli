@@ -10326,6 +10326,10 @@
             "default": false,
             "description": "Return clean Markdown of the page, or a video's transcript."
           },
+          "transcript": {
+            "type": "boolean",
+            "description": "Return YouTube captions with their original millisecond offsets. Omitted unless enabled. Reads public captions independently of browser actions, headers, and content filters. Requires an API key."
+          },
           "screenshot": {
             "type": "boolean",
             "default": false,
@@ -10395,6 +10399,18 @@
                 ],
                 "properties": {
                   "markdown": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "transcript"
+                ],
+                "properties": {
+                  "transcript": {
                     "const": true
                   }
                 }
@@ -11367,7 +11383,7 @@
           "allowPartialFormats": {
             "type": "boolean",
             "default": false,
-            "description": "When keyless, return requested Markdown, HTML or custom parse results and report a per-output error for screenshots, images, bytes, JSON, highlights or product data. Requires at least one supported output. Other restrictions and authenticated requests are unchanged."
+            "description": "When keyless, return requested Markdown, HTML or custom parse results and report a per-output error for screenshots, images, bytes, JSON, highlights, product data, or transcripts. Requires at least one supported output. Other restrictions and authenticated requests are unchanged."
           },
           "timeoutOpts": {
             "$ref": "#/components/schemas/ScrapeTimeout"
@@ -11894,6 +11910,93 @@
               }
             },
             "description": "Page content as Markdown, after content filters."
+          },
+          "transcript": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requested": {
+                "type": "boolean",
+                "description": "Whether you requested this output in `formats`."
+              },
+              "success": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "`true` when the output succeeded, `false` when it failed, `null` when it was not requested."
+              },
+              "data": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ScrapeTranscript"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "error_code": {
+                "type": "string",
+                "description": "Machine-readable error code. Present only when `success` is `false`."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation of the error and how to resolve it."
+              }
+            },
+            "required": [
+              "requested",
+              "success",
+              "data"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "requested": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "success": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            ],
+            "if": {
+              "properties": {
+                "success": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "$ref": "#/components/schemas/ScrapeTranscript"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "data": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "Original captions for a YouTube video. Omitted unless requested. When no captions are available, this output fails with `TRANSCRIPT_UNAVAILABLE`."
           },
           "screenshot": {
             "type": "object",
@@ -12831,6 +12934,13 @@
                 }
               }
             },
+            "transcript": {
+              "properties": {
+                "requested": {
+                  "const": false
+                }
+              }
+            },
             "screenshot": {
               "properties": {
                 "requested": {
@@ -13169,6 +13279,48 @@
         ],
         "additionalProperties": false,
         "description": "How long to wait, and what to return when time runs out."
+      },
+      "ScrapeTranscript": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Language code of the selected caption track."
+          },
+          "cues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "startMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "description": "Start offset in milliseconds from the beginning of the video. Null when YouTube provides no offset."
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "startMs",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "description": "Caption cues in the order provided by YouTube."
+          }
+        },
+        "required": [
+          "language",
+          "cues"
+        ],
+        "additionalProperties": false
       },
       "SearchCompaniesIndex": {
         "type": "object",
