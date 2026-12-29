@@ -27,9 +27,9 @@ Use the context-web skill for research and context-build for app development. Se
 Start sign-in only when the user asked for setup or an account. Skip it for a single search or page read, or if they declined an account.
 
 1. Run `context-dev whoami`. If it shows an account or an environment key, skip sign-in. Continue only if it says anonymous.
-2. Tell the user their browser will open so they can sign up or sign in, and that they approve access there.
+2. Tell the user their browser will open so they can sign up or sign in, and that they approve access there. Ask them to check that the browser shows the right organization before they approve.
 3. Run `context-dev login` yourself, without `--agent` or `--json`. Run one sign-in at a time and allow up to five minutes. Never enter credentials or approve for the user.
-4. After approval, run `context-dev whoami` again and tell the user which account is connected.
+4. After approval, run `context-dev whoami` again and tell the user which organization is connected. If it is not the one they wanted, stop and ask.
 
 If the browser does not open, share the full link if the CLI prints one. Otherwise, stop the command and wait for it to end, then run `context-dev login --no-open` and share the full link. The user must open it on the same computer while the command is running. If the user declines or time runs out, stop and tell them no account was connected.
 
