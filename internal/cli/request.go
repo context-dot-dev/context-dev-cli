@@ -279,12 +279,14 @@ func partialFailure(result object) error {
 	return &failure{Status: 5, Code: "PARTIAL_RESULT", Message: "Some results are incomplete. Review the returned data and errors before retrying.", RequestID: stringVal(result["request_id"])}
 }
 
+var skippableKeylessScrapeFormats = [...]string{"screenshot", "images", "bytes", "json", "highlights", "product", "transcript"}
+
 func mixedScrape(formats object) bool {
 	basic := formats["markdown"] == true || formats["html"] == true || formats["parse"] == true
 	if !basic {
 		return false
 	}
-	for _, name := range []string{"screenshot", "images", "bytes", "json", "highlights", "product", "transcript"} {
+	for _, name := range skippableKeylessScrapeFormats {
 		if formats[name] == true {
 			return true
 		}
@@ -309,12 +311,10 @@ func keyless(name string, p object) bool {
 			}
 			switch k {
 			case "html", "markdown", "parse":
-			case "screenshot", "images", "bytes", "json", "highlights", "product", "transcript":
-				if !partial {
+			default:
+				if !partial || !slices.Contains(skippableKeylessScrapeFormats[:], k) {
 					return false
 				}
-			default:
-				return false
 			}
 		}
 		for k := range p {
