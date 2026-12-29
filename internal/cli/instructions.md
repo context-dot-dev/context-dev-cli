@@ -26,18 +26,22 @@ Use the context-web skill for research and context-build for app development. Se
 
 Do not start sign-in if the user only asked for a search or a page read, or if they declined an account.
 
-When the user asks for local CLI setup or an account, check `context-dev whoami` first. It reports the credential source, not whether the service accepts it. Skip sign-in if credentials are present unless the service rejects them.
+When the user asks for local CLI setup or an account, check `context-dev whoami` first. It reports the credential source, not whether the service accepts it. Skip sign-in if credentials are present unless the service rejects them or the user requests a grant change.
 
-If the service rejects an environment key, stop. Never change it yourself or retry under another account automatically. For API-key-only operations, ask the user to replace the key and restart the agent with the new environment. Changing another terminal does not update the agent's environment.
+The examples use the default profile. For a named profile, substitute its approved name everywhere, including the initial check, sign-in, fallback, verification and subsequent requests. For example, pair `context-dev login --profile work` with `context-dev whoami --profile work --json`.
 
-If the user authorizes switching to OAuth for a supported operation, check `context-dev whoami --profile default --json` to bypass the inherited key. Confirm the organization and scopes with the user. If the default profile is missing (`AUTH_REQUIRED`), there is no saved organization to compare. Confirm the intended organization and requested access, then proceed with authorized sign-in below. For an existing profile, stop if the reported organization is wrong or unclear. Keep passing `--profile default` on subsequent requests for that approved account. Get separate approval before writes or paid requests.
-
-For authorized local setup, start sign-in only if anonymous, the default login is missing or rejected, or the user approved a scope change. Plain login resets extra grants. Check `context-dev login --help` and the operation's login hint first. For usage, batches or monitors, request the needed access with user approval, for example `context-dev login --usage --profile default` for usage. Review any existing grants before replacing them. Keep the approved profile and grant flags throughout these steps:
+If anonymous or explicitly told "Profile not found", proceed with authorized sign-in. Never infer a missing profile from `AUTH_REQUIRED` alone. On "Account changed", other lookup errors or unclear ownership, stop and ask the user to resolve the issue. Never overwrite an existing login without approval.
 
 1. First tell the user their browser will open so they can sign up or sign in and approve Context.dev CLI. Never enter credentials or approve for them.
 2. Run `context-dev login` yourself, without `--agent` or `--json`. Run only one sign-in at a time. Wait up to about five minutes for the user to approve.
 3. If the browser does not open, share the full sign-in link from live stderr immediately. The user must open it on the same computer while login is running. If no link appears, cancel the first attempt and wait for it to end. Run `context-dev login --no-open` with the same approved options and share its link immediately. If you cannot stream stderr, have the user run that fallback in a local terminal instead. Never share an expired link.
-4. After approval, check `context-dev whoami`. An environment key takes precedence. Run `context-dev whoami --profile default --json` again to verify the saved organization and granted scopes before any retry. Stop if the check fails, the organization is unclear or mismatched, or required access is missing.
+4. After approval, check `context-dev whoami` with the exact profile used for login. For default, run `context-dev whoami --profile default --json` to verify the saved organization and granted scopes before any retry. Stop if the check fails, the organization is unclear or mismatched, or required access is missing.
+
+### Existing accounts and extra access
+
+- If the service rejects an environment key, stop. Never change it yourself or retry under another account automatically. For API-key-only operations, ask the user to replace the key and restart the agent with the new environment.
+- If the user authorizes switching to OAuth, check the selected profile explicitly to bypass the inherited key, for example `context-dev whoami --profile default --json`. Confirm the organization and scopes with the user. For a missing profile, agree on the intended organization and access before sign-in. For an existing profile, stop if the organization is wrong or unclear. Keep passing `--profile default` on subsequent requests for the approved default account. Get separate approval before writes or paid requests.
+- Plain login resets extra grants. Before sign-in, check `context-dev login --help` and the operation's login hint. For usage, batches or monitors, request the needed access with user approval, for example `context-dev login --usage --profile default` for usage. Review existing grants before replacing them. Keep the approved profile and grant flags on any fallback.
 
 For remote machines and apps, use an API key instead. Follow https://www.context.dev/auth.md. Check for CONTEXT_DEV_API_KEY without reading the file with `context-dev env --dry-run --json`.
 
