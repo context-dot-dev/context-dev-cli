@@ -128,7 +128,7 @@ func machineCommand(cmd *cobra.Command) bool {
 		top = top.Parent()
 	}
 	switch top.Name() {
-	case "update", "uninstall", "schema", "completion", "__complete", "mcp":
+	case "update", "uninstall", "instructions", "schema", "completion", "__complete", "mcp":
 		return true
 	}
 	return false

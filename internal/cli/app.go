@@ -254,7 +254,7 @@ func (a *application) root() *cobra.Command {
 	add("automate", a.batches(), a.monitors())
 	add("account", a.usage(), a.logs(), a.webhooks(), a.browser(), a.feedback())
 	add("setup", a.login(), a.logout(), a.status(true), a.status(false), a.setup(true), a.setup(false), a.env(), a.doctor(), a.mcp())
-	root.AddCommand(a.update(), a.uninstall())
+	root.AddCommand(a.instructions(), a.update(), a.uninstall())
 	root.AddCommand(command("version", "Show the installed version", 0, 0, func(*cobra.Command, []string) error {
 		return a.report(object{"version": a.version}, "context-dev "+a.version)
 	}))
@@ -347,6 +347,9 @@ func (a *application) root() *cobra.Command {
 		fmt.Fprintln(a.out, "CLI tools           schema  help  completion  version  update  uninstall")
 		fmt.Fprintln(a.out, "\nUse context-dev COMMAND --help for flags, help --all for the full list.")
 		fmt.Fprintln(a.out, "Preview requests with --dry-run. Use --agent for bounded JSON and no prompts.")
+		fmt.Fprintln(a.out, "\nFor agents")
+		fmt.Fprintln(a.out, "  context-dev instructions   Offline guide to setup, access and spending")
+		fmt.Fprintln(a.out, "  --agent, --json, --jsonl or --no-input skip prompts. Use --max-credits to cap estimates.")
 	})
 	return root
 }

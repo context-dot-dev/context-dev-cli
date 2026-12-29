@@ -363,6 +363,8 @@ An explicit `--profile` takes precedence over `CONTEXT_DEV_API_KEY`, which takes
 
 ## Coding agents
 
+Run `context-dev instructions` for the offline agent guide bundled with your installed version.
+
 If you picked an agent during installation, you're ready to start a new session. To connect an agent later, preview the changes, then apply them.
 
 ```sh
