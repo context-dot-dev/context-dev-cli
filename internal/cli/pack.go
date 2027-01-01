@@ -203,7 +203,11 @@ func (a *application) runPack(ctx context.Context, o packFlags, targets []string
 		if err != nil {
 			return err
 		}
-		return a.writePack(w, o, sources, failures, usage)
+		err = a.writePack(w, o, sources, failures, usage)
+		if ctx.Err() != nil {
+			return ctx.Err() // Finished pages are saved, and the exit code still says interrupted.
+		}
+		return err
 	})
 }
 
@@ -269,15 +273,15 @@ send:
 	}
 	close(next)
 	readers.Wait()
-	if ctx.Err() != nil {
-		return nil, nil, ctx.Err()
-	}
+	interrupted := ctx.Err()
 	var sources []source
 	var failures []any
 	var worst *failure
 	for i, target := range targets {
 		f := (*failure)(nil)
 		switch p := pages[i]; {
+		case interrupted != nil && p.result == nil:
+			f = problem(130, "INTERRUPTED", "Not read because the command was interrupted.")
 		case p.err != nil:
 			if !errors.As(p.err, &f) {
 				f = problem(1, "ERROR", p.err.Error())
@@ -309,6 +313,9 @@ send:
 			worst = f
 		}
 		failures = append(failures, object{"url": target, "error": f})
+	}
+	if len(sources) == 0 && interrupted != nil {
+		return nil, nil, interrupted
 	}
 	if len(sources) == 0 && worst != nil {
 		return nil, nil, worst

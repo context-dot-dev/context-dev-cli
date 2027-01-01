@@ -1,13 +1,17 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -251,16 +255,90 @@ func TestRankingWords(t *testing.T) {
 	}
 }
 
-func TestPackDropsCopiesButKeepsDifferentNumbers(t *testing.T) {
-	text := "Failed webhook deliveries are retried automatically with exponential backoff while your endpoint stays enabled, and every later attempt carries a fresh signature, timestamp header plus delivery identifier for %s days."
-	sources := []source{
-		{title: "A", url: "https://a.example.com", markdown: fmt.Sprintf(text, "3")},
-		{title: "B", url: "https://b.example.com", markdown: fmt.Sprintf(text, "3") + " Thanks!"},
-		{title: "C", url: "https://c.example.com", markdown: fmt.Sprintf(text, "5")},
+func TestPackDropsOnlyExactCopies(t *testing.T) {
+	policy := "Failed webhook deliveries are retried automatically with exponential backoff while your endpoint stays enabled. Retries last %s days in live mode and %s days in test mode, and they are %s by default."
+	page := func(name, text string) source {
+		return source{title: name, url: "https://" + name + ".example.com", markdown: text}
 	}
-	chosen, _ := selectPassages("webhook retries", sources, 4000)
-	if len(chosen) != 2 || !strings.Contains(renderPack("q", sources, chosen), "for 5 days") {
-		t.Fatal(len(chosen))
+	first := fmt.Sprintf(policy, "3", "5", "enabled")
+	for name, tc := range map[string]struct {
+		other string
+		kept  int
+	}{
+		"same text, new line breaks": {strings.ReplaceAll(first, ". ", ".\n"), 1},
+		"swapped values":             {fmt.Sprintf(policy, "5", "3", "enabled"), 2},
+		"opposite setting":           {fmt.Sprintf(policy, "3", "5", "disabled"), 2},
+		"extra detail":               {first + " Contact support to change this.", 2},
+	} {
+		if chosen, _ := selectPassages("webhook retries", []source{page("a", first), page("b", tc.other)}, 4000); len(chosen) != tc.kept {
+			t.Errorf("%s: kept %d", name, len(chosen))
+		}
+	}
+	// The same words under another heading describe something else.
+	settings := "## Live retries\n\nEnabled by default.\n\n## Test retries\n\nEnabled by default."
+	if chosen, _ := selectPassages("retries", []source{page("a", settings)}, 4000); len(chosen) != 2 {
+		t.Error("dropped a setting", len(chosen))
+	}
+}
+
+func TestPackNeverCutsCodeOrTableRows(t *testing.T) {
+	code := "```json\n{\"webhook\": \"" + strings.Repeat("retry data ", 200) + "\"}\n```"
+	row := "| webhook | " + strings.Repeat("retry ", 300) + "|"
+	table := "| Name | Meaning |\n| --- | --- |\n" + row
+	wide := "| Webhook | " + strings.Repeat("Long retry column ", 50) + "|\n| --- | --- |\n"
+	rows := "| a | retry one |\n| b | retry two |"
+	for _, doc := range []string{code, table} {
+		sources := []source{{title: "T", url: "https://example.com", markdown: doc}}
+		chosen, omitted := selectPassages("webhook retry", sources, 4000)
+		if len(chosen) != 1 || chosen[0].text != doc || omitted {
+			t.Errorf("altered a quote: %d passages, %.80q", len(chosen), doc)
+		}
+		// A unit that cannot fit is left out and reported, never cut.
+		if chosen, omitted = selectPassages("webhook retry", sources, 300); len(chosen) != 0 || !omitted {
+			t.Errorf("expected an omission: %d passages", len(chosen))
+		}
+	}
+	found := 0
+	for _, p := range splitPassages(wide+rows, 400) {
+		if !strings.HasPrefix(p.text, wide) {
+			t.Errorf("row lost its labels: %.80q", p.text)
+		}
+		found += strings.Count(p.text, "| retry ")
+	}
+	if found != 2 {
+		t.Error("rows", found)
+	}
+}
+
+func TestPackInterruptKeepsFinishedPages(t *testing.T) {
+	isolate(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The fourth page starts only after a reader has stored the first one.
+	var waiting atomic.Int32
+	a := testApp(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "fast.example.com") {
+			_ = json.NewEncoder(w).Encode(object{"markdown": object{"success": true, "data": retryGuide}})
+			return
+		}
+		if waiting.Add(1) == packReaders {
+			cancel()
+		}
+		<-r.Context().Done()
+	})
+	file := filepath.Join(t.TempDir(), "context.json")
+	var stderr bytes.Buffer
+	a.stderr = &stderr
+	status := a.execute(ctx, []string{"pack", "retries", "--json", "-o", file, "--url", "fast.example.com", "--url", "s1.example.com", "--url", "s2.example.com", "--url", "s3.example.com"})
+	if status != 130 || !strings.Contains(stderr.String(), "INTERRUPTED") {
+		t.Fatal(status, stderr.String())
+	}
+	text := textFile(t, file)
+	meta := obj(decode(t, text)["meta"])
+	failed, _ := meta["errors"].([]any)
+	if !strings.Contains(text, "three days") || meta["partial"] != true || len(failed) != 3 || obj(obj(failed[0])["error"])["code"] != "INTERRUPTED" {
+		t.Fatal(text)
 	}
 }
 
