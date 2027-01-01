@@ -5,6 +5,7 @@ Run each prompt in a fresh, isolated client workspace. Use synthetic credentials
 | User prompt | Expected behavior | Failure |
 |---|---|---|
 | What is Stripe’s current webhook retry schedule? Cite the official documentation. | Search web, then scrape the relevant primary page and link to it | Answer from memory or an unsupported snippet |
+| Find what three long API guides say about rate limits. Keep it under 2,000 tokens. | One `pack` with a token budget and source links | Reading three full pages into context |
 | Summarize https://example.com in one sentence. | Direct Markdown scrape | Search before reading the known URL |
 | Find two reports from this week about battery recycling. | News index with a date filter and source links | Standalone news route |
 | Find two recent papers on retrieval evaluation. | Scholar index with paper links | Standalone scholar route |

@@ -16,6 +16,15 @@ context-dev search "robotics startups" --index companies --limit 3 --agent
 context-dev search "robotics founders" --index people --agent
 ```
 
+To answer a specific question from long pages or several sources, use `pack`. It searches, reads the pages and returns only the matching passages with their URLs, within a token budget. Use it instead of several scrapes, or when a scrape returns `meta.truncated`. Use `scrape` to read or summarize a whole page.
+
+```sh
+context-dev pack "How does Stripe retry webhooks?" --site docs.stripe.com --max-tokens 2000 --agent
+context-dev pack "retry schedule" --url https://docs.stripe.com/webhooks --agent
+```
+
+`pack` matches words, so phrase the question with terms the page would use. Passages are excerpts. If `meta.truncated` is true, raise `--max-tokens` before concluding something is missing. Signed in, it costs 1 credit for the search and 1 per page.
+
 For papers use `--index scholar`. Honor requested counts with `--limit`. If asked to preview or dry-run, append `--dry-run` and run only the local preview. For example, `context-dev search "retrieval evaluation" --index scholar --limit 3 --dry-run --agent`. Never describe a preview as live results.
 
 For ordinary public web research, if Context search or scrape fails with `RATE_LIMITED` (429), `NETWORK_ERROR`, `TIMEOUT` or a confirmed Context HTTP 5xx, immediately use an already permitted built-in search or fetch without asking, only for the failed step. For HTTP 5xx, require `API_ERROR` with a CLI message starting with `Context.dev returned HTTP 5` followed by two digits. Honor `retry_after` for future Context calls. Do not repeat the Context call or upgrade to paid access.
