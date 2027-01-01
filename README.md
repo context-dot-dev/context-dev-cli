@@ -102,12 +102,13 @@ Both installers download a compressed binary of about 5 MB, show progress in a t
 
 ## Commands
 
-The first two examples work anonymously. For the rest, [sign in](#sign-in-and-check-costs) or add `--dry-run` to preview the request locally.
+The first three examples work anonymously. For the rest, [sign in](#sign-in-and-check-costs) or add `--dry-run` to preview the request locally.
 
 | Goal | Example |
 | --- | --- |
 | Find web pages | `context-dev search "Stripe webhooks" --anonymous` |
 | Read one page | `context-dev scrape example.com --anonymous` |
+| Collect cited passages within a token budget | `context-dev pack "How does Stripe retry webhooks?" --anonymous` |
 | List URLs on a site | `context-dev map docs.stripe.com --urls` |
 | Read linked pages | `context-dev crawl docs.stripe.com --max-pages 3` |
 | Convert a local file to Markdown | `context-dev parse report.pdf` |
@@ -175,6 +176,23 @@ context-dev search "European robotics startups" --index companies
 ```
 
 To look up one person by name and employer, try `context-dev enrich --name "Jane Doe" --company Example`.
+
+</details>
+
+<details>
+<summary><strong>Give an agent just the passages it needs</strong></summary>
+
+A long page can fill a context window before the agent reaches the answer. `pack` reads several pages and keeps the passages that match your question, with a link to each source.
+
+```sh
+context-dev pack "How does Stripe retry webhooks?" --site docs.stripe.com --anonymous
+context-dev pack "retry schedule" --url docs.stripe.com/webhooks --max-tokens 1000 --anonymous
+context-dev map docs.stripe.com --search webhooks -n 5 --urls | context-dev pack "retry schedule" --stdin -o context.md
+```
+
+Passages are copied word for word and ranked on your machine without a model. With `--url` or `--stdin`, your question is never sent. `--max-tokens` defaults to 4,000 and is an estimate, because models count tokens differently. It covers the Markdown output, so JSON adds some overhead.
+
+Ranking matches words, not meaning. If a passage is missing, use terms from the page or raise `--max-tokens`. For a written answer, use `answer`. When signed in, `pack` costs 1 credit for the search and 1 per page. It reads 3 pages by default and up to 10 with `-n`.
 
 </details>
 

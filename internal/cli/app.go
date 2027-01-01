@@ -250,7 +250,7 @@ func (a *application) root() *cobra.Command {
 			root.AddCommand(c)
 		}
 	}
-	add("web", a.search(), a.scrape(), a.siteMap(), a.crawl(), a.parse(), a.answer(), a.brand(), a.enrich())
+	add("web", a.search(), a.scrape(), a.pack(), a.siteMap(), a.crawl(), a.parse(), a.answer(), a.brand(), a.enrich())
 	add("automate", a.batches(), a.monitors())
 	add("account", a.usage(), a.logs(), a.webhooks(), a.browser(), a.feedback())
 	add("setup", a.login(), a.logout(), a.status(true), a.status(false), a.setup(true), a.setup(false), a.env(), a.doctor(), a.mcp())
@@ -324,7 +324,7 @@ func (a *application) root() *cobra.Command {
 		}
 		fmt.Fprintln(a.out, root.Long)
 		for _, group := range []struct{ title, commands string }{
-			{"Web and data", "search scrape map crawl parse answer brand enrich"},
+			{"Web and data", "search scrape pack map crawl parse answer brand enrich"},
 			{"Automation", "batches monitors"},
 			{"Account and debugging", "usage logs webhooks browser feedback"},
 		} {

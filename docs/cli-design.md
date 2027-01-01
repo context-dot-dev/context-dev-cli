@@ -23,6 +23,7 @@ These commands join the v2.0 commands in v2.1. Run `context-dev help --all` for 
 | Crawl a large site | `crawl URL --background --max-pages 2000 [--include REGEX]`, then `batches results ID --wait --all --jsonl` |
 | Use a page before reading it | `scrape URL --action "Click Load more" [--action JSON]` |
 | Convert a local file | `parse FILE [--pages 2-5] [--ocr]`, `parse - --type pdf` |
+| Fit cited passages in a token budget | `pack QUESTION [--site DOMAIN] [--max-tokens 4000]`, `pack QUESTION --url URL`, `pack QUESTION --stdin` |
 | Ask a question | `answer QUESTION [--mode fast\|ultra] [--site DOMAIN] [--template @example.json]` |
 | Retrieve logos, colors and fonts | `brand VALUE --by domain\|name\|email\|ticker\|url\|transaction` |
 | Submit URLs or a complete job | `batches submit FILE`, `batches submit -`, `batches submit --params @job.json` |
@@ -42,6 +43,7 @@ Use `--dry-run` to preview an action before confirming it. Use `--yes` only for 
 ### Streams and recovery
 
 - Pipe up to 500 public URLs, one per line, into `scrape --stdin`. It checks all inputs and the combined credit estimate first. Output defaults to JSONL. Each line identifies the URL, a result envelope or an error. A late interruption keeps completed records. Inspect partial results before resuming.
+- `pack` keeps the pages it could read and lists the others in `meta.errors` with exit code 5. It stops starting new reads after an access, quota or credit error. `meta.truncated` means matching passages were left out to stay within `--max-tokens`. `meta.unused_sources` lists pages that were read but had no passage worth including.
 - `batches submit` accepts up to 100,000 URLs. `batches results ID --wait` polls until the job finishes or `--timeout` elapses. Resume with the same ID. `--all` iterates pages and stops on a missing or repeated cursor. If the download stops between pages, inspect `error.resume_cursor` and `error.next_command`. The cursor resumes after the last fully written page. A write failure in the middle of a page can leave duplicate rows when you resume. Page errors, failed jobs and cancelled jobs can return useful partial data with exit code 5.
 - `logs --follow` and `monitors changes --follow` show one recent page by default and check for new records every ten seconds. Specify `--since` to page through a historical window first. The overlap is one minute. For a durable history, query the API with a saved time range and deduplicate by ID.
 - Use `logs get REQUEST_ID --include-body` only when authorized to read retained inputs and responses. They can contain sensitive data even after common credentials have been redacted. Log bodies are hidden by default.
